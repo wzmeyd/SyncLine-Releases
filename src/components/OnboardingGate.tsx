@@ -184,8 +184,9 @@ export const OnboardingGate: React.FC<OnboardingGateProps> = ({
       onNotify(t('Вкус подстроен по {n} трекам — миксы обновлены', { n: res.tracksAnalyzed }));
       await onComplete({ ...pendingAuth, language: lang });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : t('Не удалось проанализировать ссылку');
-      setTasteError(msg);
+      const raw = err instanceof Error ? err.message : t('Не удалось проанализировать ссылку');
+      const msg = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim();
+      setTasteError(msg || t('Не удалось проанализировать ссылку'));
     } finally {
       setTuningTaste(false);
     }

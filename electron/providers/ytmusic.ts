@@ -236,3 +236,112 @@ export async function searchYouTubeMusic(
       };
     });
 }
+
+
+/**
+ * Import tracks from any public YouTube / YouTube Music playlist URL purely via youtubei/v1/browse
+ * — works on Windows, macOS, and Linux with zero yt-dlp dependency.
+ */
+export async function importYouTubePlaylistUrl(
+  rawUrl: string,
+  maxTracks = 200
+): Promise<{ name: string; coverUrl?: string; tracks: UnifiedTrack[] }> {
+  const parsed = new URL(rawUrl.trim());
+  const listId = parsed.searchParams.get('list');
+  if (!listId) {
+    throw new Error('Укажите ссылку на плейлист YouTube / YouTube Music (с параметром list=...)');
+  }
+
+  const res = await fetch('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent':
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Origin: 'https://music.youtube.com',
+    },
+    body: JSON.stringify({
+      browseId: listId.startsWith('VL') ? listId : `VL${listId}`,
+      context: {
+        client: {
+          clientName: 'WEB_REMIX',
+          clientVersion: '1.20241120.01.00',
+          hl: 'en',
+          gl: 'US',
+        },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error('Не удалось загрузить плейлист YouTube Music');
+  }
+
+  const data: any = await res.json();
+  const tracks: UnifiedTrack[] = [];
+  const seen = new Set<string>();
+  let playlistName = 'YouTube Music Playlist';
+
+  const headerTitle =
+    data?.header?.musicDetailHeaderRenderer?.title?.runs?.[0]?.text ||
+    data?.header?.musicEditablePlaylistDetailHeaderRenderer?.header?.musicDetailHeaderRenderer?.title?.runs?.[0]?.text ||
+    data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer
+      ?.contents?.[0]?.musicResponsiveHeaderRenderer?.title?.runs?.[0]?.text;
+  if (headerTitle) playlistName = String(headerTitle);
+
+  const parseDur = (s?: string): number => {
+    if (!s) return 0;
+    const p = s.trim().split(':').map(Number);
+    if (p.some((n) => !Number.isFinite(n))) return 0;
+    if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
+    if (p.length === 2) return p[0] * 60 + p[1];
+    return p[0] || 0;
+  };
+
+  const walk = (node: any) => {
+    if (!node || typeof node !== 'object' || tracks.length >= maxTracks) return;
+    if (node.musicResponsiveListItemRenderer) {
+      const item = node.musicResponsiveListItemRenderer;
+      const vid =
+        item.playlistItemData?.videoId ||
+        item.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+          ?.playNavigationEndpoint?.watchEndpoint?.videoId;
+      if (vid && !seen.has(vid)) {
+        seen.add(vid);
+        const cols = item.flexColumns || [];
+        const title =
+          cols[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.text || 'Track';
+        const runs2 = cols[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+        const texts = runs2.map((r: any) => r.text).filter((t: string) => t && t !== ' • ');
+        const fixedDur =
+          item.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text;
+        const durStr = fixedDur || texts.find((t: string) => /^\d+:\d{2}(:\d{2})?$/.test(t.trim()));
+        const artist =
+          texts.find((t: string) => t !== durStr && !/^(Song|Video|Single|Album|EP)$/i.test(t.trim())) ||
+          'YouTube Music';
+        const thumbs = item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+        const artworkUrl =
+          thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+        tracks.push({
+          id: `ytmusic:${vid}`,
+          source: 'ytmusic',
+          sourceId: vid,
+          title,
+          artist,
+          duration: parseDur(durStr),
+          artworkUrl,
+          externalUrl: `https://music.youtube.com/watch?v=${vid}`,
+          streamTargetUrl: `https://www.youtube.com/watch?v=${vid}`,
+        });
+      }
+    }
+    if (Array.isArray(node)) {
+      for (const c of node) walk(c);
+    } else {
+      for (const v of Object.values(node)) walk(v);
+    }
+  };
+
+  walk(data);
+  return { name: playlistName, coverUrl: tracks[0]?.artworkUrl, tracks };
+}

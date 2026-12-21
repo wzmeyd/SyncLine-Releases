@@ -157,3 +157,131 @@ export async function searchSoundCloud(query: string, limit = 15): Promise<Unifi
       };
     });
 }
+
+
+const SC_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * Import tracks from any public SoundCloud URL (profile, /likes, /tracks, playlist/set, or track)
+ * purely via SoundCloud public API v2 — works on Windows, macOS, and Linux with zero yt-dlp.
+ */
+export async function importSoundCloudUrl(
+  rawUrl: string,
+  maxTracks = 200
+): Promise<{ name: string; coverUrl?: string; tracks: UnifiedTrack[] }> {
+  const clientId = await getSoundCloudClientId();
+  if (!clientId) {
+    throw new Error('SoundCloud API временно недоступен');
+  }
+
+  // Normalize /likes or /tracks profile subpaths to the user profile URL for /resolve
+  const parsed = new URL(rawUrl.trim());
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  const wantsLikes = parts.length >= 2 && parts[1].toLowerCase() === 'likes';
+  const wantsUserTracks = parts.length >= 2 && parts[1].toLowerCase() === 'tracks';
+  const resolveTarget =
+    wantsLikes || wantsUserTracks ? `https://soundcloud.com/${parts[0]}` : rawUrl.trim();
+
+  const resolveUrl = new URL('https://api-v2.soundcloud.com/resolve');
+  resolveUrl.searchParams.set('url', resolveTarget);
+  resolveUrl.searchParams.set('client_id', clientId);
+
+  const res = await fetch(resolveUrl.toString(), { headers: { 'User-Agent': SC_UA } });
+  if (!res.ok) {
+    throw new Error('Не удалось открыть ссылку SoundCloud — проверьте, что профиль или плейлист публичный');
+  }
+  const obj: any = await res.json();
+
+  // Case 1: User profile -> fetch likes first (or uploaded tracks if none)
+  if (obj?.kind === 'user' && obj.id) {
+    const userName = String(obj.username || parts[0] || 'SoundCloud');
+    const coverUrl = upgradeScArtwork(obj.avatar_url);
+    const tracks: UnifiedTrack[] = [];
+    const seen = new Set<string>();
+
+    const fetchCollection = async (endpoint: string, extractTrack: (item: any) => any) => {
+      let nextUrl: string | null = `${endpoint}?limit=50&client_id=${encodeURIComponent(clientId)}`;
+      let pages = 0;
+      while (nextUrl && tracks.length < maxTracks && pages < 5) {
+        pages++;
+        const r = await fetch(nextUrl, { headers: { 'User-Agent': SC_UA } });
+        if (!r.ok) break;
+        const d: any = await r.json();
+        const col: any[] = Array.isArray(d?.collection) ? d.collection : [];
+        for (const item of col) {
+          const mapped = mapScApiTrack(extractTrack(item));
+          if (mapped && !seen.has(mapped.id)) {
+            seen.add(mapped.id);
+            tracks.push(mapped);
+            if (tracks.length >= maxTracks) break;
+          }
+        }
+        if (d?.next_href && tracks.length < maxTracks) {
+          const nh = new URL(d.next_href);
+          if (!nh.searchParams.has('client_id')) nh.searchParams.set('client_id', clientId);
+          nextUrl = nh.toString();
+        } else {
+          nextUrl = null;
+        }
+      }
+    };
+
+    if (wantsUserTracks) {
+      await fetchCollection(`https://api-v2.soundcloud.com/users/${obj.id}/tracks`, (it) => it);
+      if (tracks.length === 0) {
+        await fetchCollection(`https://api-v2.soundcloud.com/users/${obj.id}/likes`, (it) => it?.track);
+      }
+    } else {
+      await fetchCollection(`https://api-v2.soundcloud.com/users/${obj.id}/likes`, (it) => it?.track);
+      if (tracks.length === 0) {
+        await fetchCollection(`https://api-v2.soundcloud.com/users/${obj.id}/tracks`, (it) => it);
+      }
+    }
+
+    return { name: userName, coverUrl, tracks };
+  }
+
+  // Case 2: Playlist / Set (hydrate stub track IDs if SoundCloud omits metadata after track #5)
+  if (obj?.kind === 'playlist' && Array.isArray(obj.tracks)) {
+    const fullItems: any[] = [];
+    const missingIds: number[] = [];
+    for (const t of obj.tracks.slice(0, maxTracks)) {
+      if (t && t.title && t.permalink_url) fullItems.push(t);
+      else if (t && typeof t.id === 'number') missingIds.push(t.id);
+    }
+
+    for (let i = 0; i < missingIds.length; i += 40) {
+      const batch = missingIds.slice(i, i + 40);
+      const tUrl = `https://api-v2.soundcloud.com/tracks?ids=${batch.join(',')}&client_id=${encodeURIComponent(clientId)}`;
+      try {
+        const tr = await fetch(tUrl, { headers: { 'User-Agent': SC_UA } });
+        if (tr.ok) {
+          const arr: any = await tr.json();
+          if (Array.isArray(arr)) fullItems.push(...arr);
+        }
+      } catch {
+        // ignore batch failure
+      }
+    }
+
+    const tracks = fullItems.map(mapScApiTrack).filter((t): t is UnifiedTrack => Boolean(t));
+    return {
+      name: String(obj.title || 'SoundCloud Playlist'),
+      coverUrl: upgradeScArtwork(obj.artwork_url) || tracks[0]?.artworkUrl,
+      tracks,
+    };
+  }
+
+  // Case 3: Single track
+  if (obj?.kind === 'track') {
+    const mapped = mapScApiTrack(obj);
+    return {
+      name: mapped?.title || 'SoundCloud Track',
+      coverUrl: mapped?.artworkUrl,
+      tracks: mapped ? [mapped] : [],
+    };
+  }
+
+  return { name: 'SoundCloud', tracks: [] };
+}

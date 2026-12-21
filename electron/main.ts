@@ -5,8 +5,8 @@ import { ChildProcess, spawn } from 'node:child_process';
 import { app, BrowserWindow, globalShortcut, ipcMain, session, shell } from 'electron';
 import { AppStore } from './store';
 import { LocalStreamServer } from './streamServer';
-import { searchYouTubeMusic } from './providers/ytmusic';
-import { searchSoundCloud } from './providers/soundcloud';
+import { importYouTubePlaylistUrl, searchYouTubeMusic } from './providers/ytmusic';
+import { importSoundCloudUrl, searchSoundCloud } from './providers/soundcloud';
 import {
   importSpotifyUrl,
   searchSpotify,
@@ -486,30 +486,51 @@ function registerIpcHandlers(): void {
       tracks = pl.tracks.slice(0, 300);
       sourceLabel = `Spotify: ${pl.name}`;
     } else if (url.includes('soundcloud.com')) {
-      const parsed = new URL(url);
-      const parts = parsed.pathname.split('/').filter(Boolean);
-      // If user pasted a SoundCloud profile URL (soundcloud.com/username), check /likes first!
-      const candidates =
-        parts.length === 1
-          ? [`https://soundcloud.com/${parts[0]}/likes`, `https://soundcloud.com/${parts[0]}/tracks`, url]
-          : [url];
-
-      for (const target of candidates) {
-        try {
-          const pl = await importPlaylistViaYtDlp(target, 'soundcloud', undefined, 300);
-          if (pl.tracks.length > 0) {
-            tracks = pl.tracks.slice(0, 300);
-            sourceLabel = `SoundCloud: ${pl.name || parts[0] || 'профиль'}`;
-            break;
+      // 1. Primary: pure HTTPS SoundCloud API v2 (works on Windows, macOS & Linux without yt-dlp)
+      try {
+        const scRes = await importSoundCloudUrl(url, 300);
+        if (scRes.tracks.length > 0) {
+          tracks = scRes.tracks.slice(0, 300);
+          sourceLabel = `SoundCloud: ${scRes.name}`;
+        }
+      } catch {
+        // Fallback to yt-dlp if installed locally
+      }
+      if (tracks.length === 0) {
+        const parsed = new URL(url);
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        const candidates =
+          parts.length === 1
+            ? [`https://soundcloud.com/${parts[0]}/likes`, `https://soundcloud.com/${parts[0]}/tracks`, url]
+            : [url];
+        for (const target of candidates) {
+          try {
+            const pl = await importPlaylistViaYtDlp(target, 'soundcloud', undefined, 300);
+            if (pl.tracks.length > 0) {
+              tracks = pl.tracks.slice(0, 300);
+              sourceLabel = `SoundCloud: ${pl.name || parts[0] || 'профиль'}`;
+              break;
+            }
+          } catch {
+            // Try next candidate
           }
-        } catch {
-          // Try next candidate
         }
       }
     } else if (url.includes('youtube.com') || url.includes('youtu.be')) {
-      const pl = await importPlaylistViaYtDlp(url, 'ytmusic', cookies, 300);
-      tracks = pl.tracks.slice(0, 300);
-      sourceLabel = `YouTube: ${pl.name}`;
+      try {
+        const ytRes = await importYouTubePlaylistUrl(url, 300);
+        if (ytRes.tracks.length > 0) {
+          tracks = ytRes.tracks.slice(0, 300);
+          sourceLabel = `YouTube: ${ytRes.name}`;
+        }
+      } catch {
+        // Fallback to yt-dlp if installed locally
+      }
+      if (tracks.length === 0) {
+        const pl = await importPlaylistViaYtDlp(url, 'ytmusic', cookies, 300);
+        tracks = pl.tracks.slice(0, 300);
+        sourceLabel = `YouTube: ${pl.name}`;
+      }
     } else {
       throw new Error('Поддерживаются ссылки SoundCloud (профиль/лайки/плейлист), YouTube Music и Spotify');
     }
@@ -552,9 +573,45 @@ function registerIpcHandlers(): void {
       if (url.includes('spotify.com')) {
         imported = await importSpotifyUrl(url, settings.spotify, persistRefreshedSpotify);
       } else if (url.includes('soundcloud.com')) {
-        imported = await importPlaylistViaYtDlp(url, 'soundcloud');
+        const scRes = await importSoundCloudUrl(url, 300);
+        if (scRes.tracks.length > 0) {
+          const now = Date.now();
+          imported = {
+            id: `pl_sc_${now}`,
+            name: scRes.name,
+            description: `Импортировано из SoundCloud (${url})`,
+            coverUrl: scRes.coverUrl,
+            origin: 'soundcloud',
+            externalUrl: url,
+            createdAt: now,
+            updatedAt: now,
+            tracks: scRes.tracks,
+          };
+        } else {
+          imported = await importPlaylistViaYtDlp(url, 'soundcloud');
+        }
       } else if (url.includes('youtube.com') || url.includes('youtu.be')) {
-        imported = await importPlaylistViaYtDlp(url, 'ytmusic', cookies);
+        try {
+          const ytRes = await importYouTubePlaylistUrl(url, 300);
+          if (ytRes.tracks.length > 0) {
+            const now = Date.now();
+            imported = {
+              id: `pl_yt_${now}`,
+              name: ytRes.name,
+              description: `Импортировано из YouTube Music (${url})`,
+              coverUrl: ytRes.coverUrl,
+              origin: 'ytmusic',
+              externalUrl: url,
+              createdAt: now,
+              updatedAt: now,
+              tracks: ytRes.tracks,
+            };
+          } else {
+            imported = await importPlaylistViaYtDlp(url, 'ytmusic', cookies);
+          }
+        } catch {
+          imported = await importPlaylistViaYtDlp(url, 'ytmusic', cookies);
+        }
       } else {
         throw new Error(
           'Поддерживаются ссылки YouTube Music, YouTube, Spotify и SoundCloud'
