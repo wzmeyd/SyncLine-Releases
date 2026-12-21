@@ -59,6 +59,7 @@ import { SocialView } from './components/SocialView';
 import { LyricsOverlay } from './components/LyricsOverlay';
 import { OfficialSdkDock, OfficialSdkHandle } from './components/OfficialSdkDock';
 import { OnboardingGate } from './components/OnboardingGate';
+import { isAndroidCapacitor, SyncLineAudio } from './androidBridge';
 import { useI18n } from './i18n';
 
 type ActiveView =
@@ -1917,6 +1918,22 @@ export const App: React.FC = () => {
       broadcastPlaybackState(true);
     },
   };
+
+  useEffect(() => {
+    if (!isAndroidCapacitor()) return;
+    if (!currentTrack) {
+      SyncLineAudio.stopService().catch(() => {});
+      return;
+    }
+    SyncLineAudio.updatePlaybackState({
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      artworkUrl: currentTrack.artworkUrl || '',
+      isPlaying,
+      position: Math.round(currentTime * 1000),
+      duration: Math.round((duration || currentTrack.duration || 0) * 1000),
+    }).catch(() => {});
+  }, [currentTrack, isPlaying, duration]);
 
   const needsOnboarding = appDataLoaded && !settings.social?.token;
   const onboardingInitialStep: 'language' | 'auth' = useMemo(() => {

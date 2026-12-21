@@ -1,0 +1,116 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  html, body, #yt-player { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f0f10; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="yt-player"></div>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+  let player = null;
+  let ready = false;
+  let pendingLoad = null;
+  let lastPlaying = false;
+
+  function emit(payload) {
+    window.parent.postMessage(Object.assign({ channel: 'syncline_sdk', provider: 'ytmusic' }, payload), '*');
+  }
+
+  function applyLoad(cmd) {
+    if (!player || !ready) {
+      pendingLoad = cmd;
+      return;
+    }
+    try {
+      if (typeof cmd.volume === 'number') player.setVolume(cmd.volume);
+      if (cmd.autoPlay) {
+        player.loadVideoById({ videoId: cmd.videoId, startSeconds: cmd.startSec || 0 });
+      } else {
+        player.cueVideoById({ videoId: cmd.videoId, startSeconds: cmd.startSec || 0 });
+      }
+      if (typeof cmd.rate === 'number') {
+        setTimeout(() => { try { player.setPlaybackRate(cmd.rate); } catch {} }, 350);
+      }
+    } catch (err) {
+      emit({ event: 'error', message: String(err) });
+    }
+  }
+
+  window.onYouTubeIframeAPIReady = function() {
+    player = new YT.Player('yt-player', {
+      width: '100%',
+      height: '100%',
+      playerVars: {
+        autoplay: 1,
+        controls: 1,
+        rel: 0,
+        modestbranding: 1,
+        playsinline: 1
+      },
+      events: {
+        onReady: function() {
+          ready = true;
+          emit({ event: 'ready' });
+          if (pendingLoad) {
+            const p = pendingLoad;
+            pendingLoad = null;
+            applyLoad(p);
+          }
+        },
+        onStateChange: function(ev) {
+          if (ev.data === YT.PlayerState.ENDED) {
+            lastPlaying = false;
+            emit({ event: 'state', isPlaying: false, currentTime: player.getDuration() || 0, duration: player.getDuration() || 0 });
+            emit({ event: 'ended' });
+          } else if (ev.data === YT.PlayerState.PLAYING) {
+            lastPlaying = true;
+            emit({ event: 'state', isPlaying: true, currentTime: player.getCurrentTime() || 0, duration: player.getDuration() || 0 });
+          } else if (ev.data === YT.PlayerState.PAUSED) {
+            lastPlaying = false;
+            emit({ event: 'state', isPlaying: false, currentTime: player.getCurrentTime() || 0, duration: player.getDuration() || 0 });
+          }
+        },
+        onError: function(ev) {
+          const code = ev.data;
+          const msg = code === 101 || code === 150
+            ? 'Embed restricted by owner (YouTube code ' + code + ')'
+            : 'YouTube IFrame Player error (code ' + code + ')';
+          emit({ event: 'error', code: code, message: msg });
+        }
+      }
+    });
+  };
+
+  setInterval(function() {
+    if (!ready || !player) return;
+    try {
+      const state = player.getPlayerState();
+      const playing = state === YT.PlayerState.PLAYING;
+      const ct = Number(player.getCurrentTime() || 0);
+      const dur = Number(player.getDuration() || 0);
+      if (playing || playing !== lastPlaying) {
+        lastPlaying = playing;
+        emit({ event: 'state', isPlaying: playing, currentTime: ct, duration: dur });
+      }
+    } catch {}
+  }, 220);
+
+  window.addEventListener('message', function(e) {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.cmd === 'load') applyLoad(d);
+    else if (d.cmd === 'play' && ready && player) player.playVideo();
+    else if (d.cmd === 'pause' && ready && player) player.pauseVideo();
+    else if (d.cmd === 'seek' && ready && player) player.seekTo(Number(d.sec || 0), true);
+    else if (d.cmd === 'volume' && ready && player) player.setVolume(Number(d.volume || 0));
+    else if (d.cmd === 'rate' && ready && player) {
+      try { player.setPlaybackRate(Number(d.rate || 1)); } catch {}
+    }
+  });
+</script>
+</body>
+</html>

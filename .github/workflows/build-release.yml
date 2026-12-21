@@ -72,8 +72,36 @@ jobs:
           name: linux-installers
           path: release/SyncLine-*-x86_64.AppImage
 
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Build SyncLine Android APK
+        run: |
+          npm run build:vite
+          npx cap copy android
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug --no-daemon
+          cd ..
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk release/SyncLine-0.1.0-android.apk
+          ls -lh release/SyncLine-0.1.0-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release/SyncLine-*-android.apk
+
   publish:
-    needs: [build-mac, build-win, build-linux]
+    needs: [build-mac, build-win, build-linux, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -88,5 +116,5 @@ jobs:
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "${{ github.repository }}" --title "SyncLine $TAG" --notes "Native builds for Windows, macOS (Apple Silicon & Intel), and Linux."
           fi
-          find all-artifacts -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.AppImage' \) -print -exec \
+          find all-artifacts -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.AppImage' -o -name '*.apk' \) -print -exec \
             gh release upload "$TAG" {} --repo "${{ github.repository }}" --clobber \;
