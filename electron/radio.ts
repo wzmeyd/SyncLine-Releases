@@ -403,10 +403,10 @@ export async function buildRadio(
   const ytRanked = rank(filter(ytTracks));
   const scRanked = rank(filter(scTracks));
 
-  // --- Merge: SoundCloud seed -> SC-first; cross-mix -> every 4th track from SC (only if verified) ---
+  // --- Merge: SoundCloud seed -> stay tightly in SoundCloud related vibe; cross-mix -> every 4th from SC ---
   let merged: UnifiedTrack[];
   if (seed.source === 'soundcloud' && scRanked.length) {
-    merged = interleave(scRanked, ytRanked, 2);
+    merged = scRanked.length >= 12 ? interleave(scRanked, ytRanked, 5) : interleave(scRanked, ytRanked, 2);
   } else if (crossMix && scRanked.length) {
     merged = interleave(ytRanked, scRanked, 4);
   } else {

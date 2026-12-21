@@ -103,10 +103,10 @@ function buildSeedPool(ctx: HomeCtx): { item: UnifiedTrack[]; w: number }[] {
     byArtist.set(k, e);
   };
 
-  ctx.favorites.forEach((t) => add(t, 5));
-  (ctx.taste.importedSeedTracks || []).forEach((t) => add(t, 4.5));
-  ctx.recent.forEach((t, i) => add(t, i < 10 ? 3 : 1.5));
-  ctx.playlists.forEach((pl) => pl.tracks.slice(0, 60).forEach((t) => add(t, 0.7)));
+  ctx.favorites.forEach((t) => add(t, 6));
+  (ctx.taste.importedSeedTracks || []).forEach((t) => add(t, 10));
+  ctx.recent.forEach((t, i) => add(t, i < 10 ? 3.5 : 1.8));
+  ctx.playlists.forEach((pl) => pl.tracks.slice(0, 80).forEach((t) => add(t, 2.5)));
 
   const skipped = new Set(ctx.taste.skippedIds);
   const result: { item: UnifiedTrack[]; w: number }[] = [];
@@ -188,16 +188,17 @@ export async function generateHomeMixes(
 
   // ---- Seeds ----
   const pool = buildSeedPool(ctx);
-  const isColdStart = pool.length < 4;
-  let seedGroups: UnifiedTrack[][] = weightedSample(pool, 9);
-  if (seedGroups.length < 9) {
-    seedGroups = [...seedGroups, ...(await coldStartSeeds(9 - seedGroups.length))];
+  const isColdStart = pool.length === 0;
+  let seedGroups: UnifiedTrack[][] = pool.length > 0 ? weightedSample(pool, Math.min(9, pool.length)) : [];
+  if (seedGroups.length === 0) {
+    seedGroups = await coldStartSeeds(9);
   }
   const seedAt = (i: number) => (seedGroups.length ? pickSeedTrack(seedGroups[i % seedGroups.length]) : undefined);
 
   const knownArtists = new Set<string>([
     ...ctx.favorites.map((t) => primaryArtistKey(t.artist)),
     ...ctx.recent.map((t) => primaryArtistKey(t.artist)),
+    ...(ctx.taste.importedSeedTracks || []).map((t) => primaryArtistKey(t.artist)),
     ...Object.keys(ctx.taste.artistPlays),
   ]);
 
@@ -241,28 +242,36 @@ export async function generateHomeMixes(
     if (def.kind === 'personal') {
       const seeds = [seedAt(index * 2), seedAt(index * 2 + 1)].filter(Boolean) as UnifiedTrack[];
       const radios = await Promise.all(
-        seeds.map((s) => flavouredRadio(s, 0.35, undefined, index === 2))
+        seeds.map((s) =>
+          flavouredRadio(s, 0, undefined, index === 2 || s.source === 'soundcloud')
+        )
       );
-      tracks = takeFresh(interleaveAll(radios.map((r) => jitter(r.tracks))), MIX_SIZE);
+      // Anchor personal mixes with a few real tracks from the user's tuned profile / favorites
+      const anchorPool = shuffle(
+        [...(ctx.taste.importedSeedTracks || []), ...ctx.favorites].filter(
+          (t) => !ctx.taste.skippedIds.includes(t.id)
+        )
+      ).slice(0, 6);
+      const radioTracks = interleaveAll(radios.map((r) => jitter(r.tracks, 4)));
+      const combined = interleaveAll([radioTracks, anchorPool]);
+      tracks = takeFresh(combined, MIX_SIZE);
       seedArtists = seeds.map((s) => s.artist.split(/,| и | & /)[0].trim());
-      const mood = radios.find((r) => r.mood)?.mood;
       subtitle = `${topArtists(tracks, 3).join(', ')} и другие`;
-      if (mood) subtitle = `${mood} • ${subtitle}`;
       if (index === 2) subtitle = `YT Music + SoundCloud • ${subtitle}`;
     } else if (def.kind === 'discover') {
       const seeds = [seedAt(6), seedAt(7)].filter(Boolean) as UnifiedTrack[];
       const radios = await Promise.all(
-        seeds.map((s) => flavouredRadio(s, 1, /редк|рекоменд|rare|deep|recommend/i, true))
+        seeds.map((s) => flavouredRadio(s, 0.4, /редк|рекоменд|rare|deep|recommend/i, true))
       );
       // Discover = artists you have NOT listened to yet
-      const fresh = interleaveAll(radios.map((r) => jitter(r.tracks, 10))).filter(
+      const fresh = interleaveAll(radios.map((r) => jitter(r.tracks, 8))).filter(
         (t) => !knownArtists.has(primaryArtistKey(t.artist))
       );
-      tracks = takeFresh(fresh, MIX_SIZE);
+      tracks = takeFresh(fresh.length >= 8 ? fresh : interleaveAll(radios.map((r) => jitter(r.tracks, 8))), MIX_SIZE);
       seedArtists = seeds.map((s) => s.artist);
       subtitle = `Новые для вас исполнители: ${topArtists(tracks, 3).join(', ')}`;
     } else {
-      // Replay: resurfaced forgotten tracks + favourites/most played + popular hits
+      // Replay: resurfaced forgotten tracks + favourites + imported profile tracks + recent
       const forgotten = getForgottenTracksForBoost(
         {
           trackHistory: ctx.trackHistory || {},
@@ -273,12 +282,14 @@ export async function generateHomeMixes(
         6
       );
       const known = shuffle(
-        [...ctx.favorites, ...ctx.recent].filter(
+        [...ctx.favorites, ...(ctx.taste.importedSeedTracks || []), ...ctx.recent].filter(
           (t, i, arr) => arr.findIndex((x) => x.id === t.id) === i && !ctx.taste.skippedIds.includes(t.id)
         )
       );
       const seed = seedAt(8);
-      const popular = seed ? await flavouredRadio(seed, 1, /популяр|popular/i) : { tracks: [] };
+      const popular = seed
+        ? await flavouredRadio(seed, 0, undefined, seed.source === 'soundcloud')
+        : { tracks: [] };
       const knownPart = takeFresh([...forgotten, ...known], 15, true);
       const popPart = takeFresh(jitter(popular.tracks), MIX_SIZE - knownPart.length);
       // 2 familiar : 1 popular
