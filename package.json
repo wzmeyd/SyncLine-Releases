@@ -24,7 +24,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "maksimsavcenko710-arch",
+        "owner": "wzmeyd",
         "repo": "SyncLine-Releases"
       }
     ],

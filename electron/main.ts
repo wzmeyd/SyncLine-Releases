@@ -736,7 +736,7 @@ function registerIpcHandlers(): void {
 
   // --- Auto-Updater (GitHub Releases via electron-updater) ---
   const currentVersion = app.getVersion();
-  const LATEST_RELEASE_URL = 'https://github.com/maksimsavcenko710-arch/SyncLine-Releases/releases/latest';
+  const LATEST_RELEASE_URL = 'https://github.com/wzmeyd/SyncLine-Releases/releases/latest';
   let lastUpdateStatus: UpdateStatus = { status: 'idle', currentVersion };
 
   const emitUpdateStatus = (next: UpdateStatus) => {

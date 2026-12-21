@@ -424,7 +424,7 @@ export function installAndroidBridge(): void {
   const mediaListeners = new Set<(action: 'playpause' | 'next' | 'prev') => void>();
   const updateListeners = new Set<(status: UpdateStatus) => void>();
   const ANDROID_VERSION = '0.1.0';
-  let latestApkUrl = 'https://github.com/maksimsavcenko710-arch/SyncLine-Releases/releases/latest';
+  let latestApkUrl = 'https://github.com/wzmeyd/SyncLine-Releases/releases/latest';
 
   if (Capacitor.isNativePlatform()) {
     SyncLineAudio.addListener('mediaAction', ({ action }) => {
@@ -623,7 +623,7 @@ export function installAndroidBridge(): void {
     async checkForUpdates(): Promise<UpdateStatus> {
       try {
         const raw = await nativeGetText(
-          'https://api.github.com/repos/maksimsavcenko710-arch/SyncLine-Releases/releases/latest',
+          'https://api.github.com/repos/wzmeyd/SyncLine-Releases/releases/latest',
           { 'User-Agent': 'SyncLine-Android' }
         );
         const rel = JSON.parse(raw);
