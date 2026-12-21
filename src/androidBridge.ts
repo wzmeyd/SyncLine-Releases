@@ -15,6 +15,7 @@ import type {
   UniWaveAPI,
   UnifiedPlaylist,
   UnifiedTrack,
+  UpdateStatus,
 } from '../electron/types';
 
 export interface SyncLineAudioPlugin {
@@ -421,6 +422,9 @@ export function installAndroidBridge(): void {
   if (typeof window === 'undefined' || window.uniwave) return;
 
   const mediaListeners = new Set<(action: 'playpause' | 'next' | 'prev') => void>();
+  const updateListeners = new Set<(status: UpdateStatus) => void>();
+  const ANDROID_VERSION = '0.1.0';
+  let latestApkUrl = 'https://github.com/maksimsavcenko710-arch/SyncLine-Releases/releases/latest';
 
   if (Capacitor.isNativePlatform()) {
     SyncLineAudio.addListener('mediaAction', ({ action }) => {
@@ -614,6 +618,43 @@ export function installAndroidBridge(): void {
       mediaListeners.add(cb);
       return () => {
         mediaListeners.delete(cb);
+      };
+    },
+    async checkForUpdates(): Promise<UpdateStatus> {
+      try {
+        const raw = await nativeGetText(
+          'https://api.github.com/repos/maksimsavcenko710-arch/SyncLine-Releases/releases/latest',
+          { 'User-Agent': 'SyncLine-Android' }
+        );
+        const rel = JSON.parse(raw);
+        const remoteVer = String(rel?.tag_name || '').replace(/^v/i, '');
+        const apkAsset = (rel?.assets || []).find((a: any) => /\.apk$/i.test(String(a?.name || '')));
+        if (apkAsset?.browser_download_url) latestApkUrl = String(apkAsset.browser_download_url);
+        const status: UpdateStatus =
+          remoteVer && remoteVer !== ANDROID_VERSION
+            ? { status: 'available', currentVersion: ANDROID_VERSION, version: remoteVer, downloadUrl: latestApkUrl }
+            : { status: 'not-available', currentVersion: ANDROID_VERSION };
+        for (const cb of updateListeners) cb(status);
+        return status;
+      } catch (err) {
+        return {
+          status: 'error',
+          currentVersion: ANDROID_VERSION,
+          downloadUrl: latestApkUrl,
+          message: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+    async downloadUpdate() {
+      window.open(latestApkUrl, '_blank', 'noopener,noreferrer');
+    },
+    async installUpdate() {
+      window.open(latestApkUrl, '_blank', 'noopener,noreferrer');
+    },
+    onUpdateStatus(cb) {
+      updateListeners.add(cb);
+      return () => {
+        updateListeners.delete(cb);
       };
     },
   };

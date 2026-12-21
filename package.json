@@ -21,6 +21,13 @@
   "build": {
     "appId": "dev.syncline.player",
     "productName": "SyncLine",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "maksimsavcenko710-arch",
+        "repo": "SyncLine-Releases"
+      }
+    ],
     "directories": {
       "output": "release"
     },
@@ -99,6 +106,7 @@
   "dependencies": {
     "@capacitor/android": "^6.2.4",
     "@capacitor/core": "^6.2.4",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.468.0",
     "ws": "^8.23.2"
   },

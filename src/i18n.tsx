@@ -446,6 +446,31 @@ const DICT: Record<string, TranslationEntry> = {
   'Запрос в друзья': { uk: 'Запит у друзі', en: 'Friend Request' },
   'хочет добавить вас в друзья': { uk: 'хоче додати вас у друзі', en: 'wants to add you as a friend' },
 
+  // === Auto-Updater ===
+  'Доступно обновление': { uk: 'Доступне оновлення', en: 'Update Available' },
+  'Вышла новая версия SyncLine {version}': {
+    uk: 'Вийшла нова версія SyncLine {version}',
+    en: 'SyncLine {version} is now available',
+  },
+  'Скачать обновление': { uk: 'Завантажити оновлення', en: 'Download Update' },
+  'Загрузка обновления... {pct}%': {
+    uk: 'Завантаження оновлення... {pct}%',
+    en: 'Downloading update... {pct}%',
+  },
+  'Обновление готово!': { uk: 'Оновлення готове!', en: 'Update Ready!' },
+  'Установить и перезапустить': { uk: 'Встановити й перезапустити', en: 'Install & Restart' },
+  'Обновления приложения': { uk: 'Оновлення додатку', en: 'App Updates' },
+  'Автоматическая проверка новых версий SyncLine через GitHub Releases': {
+    uk: 'Автоматична перевірка нових версій SyncLine через GitHub Releases',
+    en: 'Automatically checks GitHub Releases for new SyncLine versions',
+  },
+  'Проверить обновления': { uk: 'Перевірити оновлення', en: 'Check for Updates' },
+  'Проверка...': { uk: 'Перевірка...', en: 'Checking...' },
+  'У вас установлена последняя версия!': {
+    uk: 'У вас встановлена остання версія!',
+    en: 'You are on the latest version!',
+  },
+
   // === SettingsView ===
   'Управление гибридным воспроизведением, подключением Spotify и движками потоков': {
     uk: 'Керування мовою, підключенням Spotify, офіційними API та рекомендаціями',

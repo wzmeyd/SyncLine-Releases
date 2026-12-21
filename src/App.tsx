@@ -50,6 +50,7 @@ import type {
   StreamResolution,
   UnifiedPlaylist,
   UnifiedTrack,
+  UpdateStatus,
 } from '../electron/types';
 import { formatDuration, SOURCE_META, SourceBadge } from './components/SourceBadge';
 import { AddToPlaylistButton } from './components/AddToPlaylistButton';
@@ -154,6 +155,8 @@ export const App: React.FC = () => {
   const [incomingInvite, setIncomingInvite] = useState<RoomInvite | null>(null);
   const [incomingFriendReq, setIncomingFriendReq] = useState<SocialUser | null>(null);
   const [respondingFriendReq, setRespondingFriendReq] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const activeRoomRef = useRef<RoomState | null>(null);
   useEffect(() => {
     activeRoomRef.current = activeRoom;
@@ -1934,6 +1937,17 @@ export const App: React.FC = () => {
       duration: Math.round((duration || currentTrack.duration || 0) * 1000),
     }).catch(() => {});
   }, [currentTrack, isPlaying, duration]);
+
+  useEffect(() => {
+    if (!window.uniwave?.onUpdateStatus) return;
+    const unsub = window.uniwave.onUpdateStatus((st) => {
+      setUpdateStatus(st);
+      if (st.status === 'available' || st.status === 'downloaded') {
+        setUpdateDismissed(false);
+      }
+    });
+    return unsub;
+  }, []);
 
   const needsOnboarding = appDataLoaded && !settings.social?.token;
   const onboardingInitialStep: 'language' | 'auth' = useMemo(() => {
@@ -4220,6 +4234,99 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {!updateDismissed &&
+        updateStatus &&
+        (updateStatus.status === 'available' ||
+          updateStatus.status === 'downloading' ||
+          updateStatus.status === 'downloaded') && (
+          <div
+            className="invite-toast"
+            style={{
+              bottom: incomingInvite || incomingFriendReq ? 240 : 104,
+              borderColor: 'rgba(220, 38, 38, 0.45)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span
+                className="online-pill"
+                style={{
+                  background: 'rgba(220, 38, 38, 0.2)',
+                  borderColor: 'rgba(220, 38, 38, 0.45)',
+                  color: '#fca5a5',
+                }}
+              >
+                <Sparkles size={12} />{' '}
+                {updateStatus.status === 'downloaded'
+                  ? tr('Обновление готово!')
+                  : tr('Доступно обновление')}
+              </span>
+              <button
+                className="icon-action-btn"
+                onClick={() => setUpdateDismissed(true)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div style={{ fontSize: 13 }}>
+              {updateStatus.status === 'downloading'
+                ? tr('Загрузка обновления... {pct}%', { pct: updateStatus.percent ?? 0 })
+                : tr('Вышла новая версия SyncLine {version}', {
+                    version: updateStatus.version || '',
+                  })}
+            </div>
+
+            {updateStatus.status === 'downloading' && (
+              <div
+                style={{
+                  width: '100%',
+                  height: 6,
+                  borderRadius: 999,
+                  background: 'rgba(255,255,255,0.1)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.min(100, Math.max(4, updateStatus.percent ?? 0))}%`,
+                    height: '100%',
+                    background: 'var(--accent)',
+                    transition: 'width 0.25s ease',
+                  }}
+                />
+              </div>
+            )}
+
+            {updateStatus.status === 'available' && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className="primary-btn"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => window.uniwave.downloadUpdate()}
+                >
+                  {tr('Скачать обновление')}
+                </button>
+                <button
+                  className="secondary-btn"
+                  onClick={() => setUpdateDismissed(true)}
+                >
+                  {tr('Позже')}
+                </button>
+              </div>
+            )}
+
+            {updateStatus.status === 'downloaded' && (
+              <button
+                className="primary-btn"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => window.uniwave.installUpdate()}
+              >
+                {tr('Установить и перезапустить')}
+              </button>
+            )}
+          </div>
+        )}
 
       {incomingFriendReq && (
         <div

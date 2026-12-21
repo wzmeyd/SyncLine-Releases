@@ -51,6 +51,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [resettingRecs, setResettingRecs] = useState(false);
   const [tuneUrl, setTuneUrl] = useState('');
   const [tuningTaste, setTuningTaste] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [lastTunedInfo, setLastTunedInfo] = useState<{
     sourceLabel: string;
     tracksAnalyzed: number;
@@ -529,6 +530,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : ''}
                 </div>
               )}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-root)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 500 }}>
+                  {t('Обновления приложения')}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {t('Автоматическая проверка новых версий SyncLine через GitHub Releases')}
+                </div>
+              </div>
+              <button
+                className="secondary-btn"
+                disabled={checkingUpdate}
+                onClick={async () => {
+                  setCheckingUpdate(true);
+                  try {
+                    const st = await window.uniwave.checkForUpdates();
+                    if (st.status === 'not-available') {
+                      onNotify(t('У вас установлена последняя версия!'));
+                    } else if (st.status === 'available') {
+                      onNotify(
+                        t('Вышла новая версия SyncLine {version}', { version: st.version || '' })
+                      );
+                    } else if (st.status === 'error' && st.message) {
+                      onNotify(st.message, 'error');
+                    }
+                  } finally {
+                    setCheckingUpdate(false);
+                  }
+                }}
+              >
+                {checkingUpdate ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
+                {checkingUpdate ? t('Проверка...') : t('Проверить обновления')}
+              </button>
             </div>
 
             <div

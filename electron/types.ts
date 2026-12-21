@@ -286,6 +286,15 @@ export interface StreamResolution {
   matchedInfo?: UnifiedTrack['matchedStream'];
 }
 
+export interface UpdateStatus {
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'not-available' | 'error';
+  currentVersion: string;
+  version?: string;
+  percent?: number;
+  downloadUrl?: string;
+  message?: string;
+}
+
 export interface UniWaveAPI {
   searchAll: (query: string, sources?: MusicSource[]) => Promise<SearchResults>;
   resolveStreamUrl: (track: UnifiedTrack, forceRematch?: boolean) => Promise<StreamResolution>;
@@ -317,4 +326,8 @@ export interface UniWaveAPI {
   getLocalSocialServerStatus: () => Promise<{ running: boolean; url: string; lanUrls: string[] }>;
   getLyrics: (track: UnifiedTrack) => Promise<LyricsResult>;
   onMediaKey: (cb: (action: 'playpause' | 'next' | 'prev') => void) => () => void;
+  checkForUpdates: () => Promise<UpdateStatus>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
+  onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void;
 }

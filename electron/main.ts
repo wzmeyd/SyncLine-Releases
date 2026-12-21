@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { ChildProcess, spawn } from 'node:child_process';
 import { app, BrowserWindow, globalShortcut, ipcMain, session, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import { AppStore } from './store';
 import { LocalStreamServer } from './streamServer';
 import { importYouTubePlaylistUrl, searchYouTubeMusic } from './providers/ytmusic';
@@ -30,6 +31,7 @@ import {
   StreamResolution,
   UnifiedPlaylist,
   UnifiedTrack,
+  UpdateStatus,
 } from './types';
 
 // Enable Linux MPRIS / Windows SMTC media controls + native Wayland/X11 auto-detection
@@ -731,6 +733,91 @@ function registerIpcHandlers(): void {
       await shell.openExternal(url);
     }
   });
+
+  // --- Auto-Updater (GitHub Releases via electron-updater) ---
+  const currentVersion = app.getVersion();
+  const LATEST_RELEASE_URL = 'https://github.com/maksimsavcenko710-arch/SyncLine-Releases/releases/latest';
+  let lastUpdateStatus: UpdateStatus = { status: 'idle', currentVersion };
+
+  const emitUpdateStatus = (next: UpdateStatus) => {
+    lastUpdateStatus = next;
+    mainWindow?.webContents.send('uniwave:updateStatus', next);
+  };
+
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    emitUpdateStatus({ status: 'checking', currentVersion });
+  });
+  autoUpdater.on('update-available', (info) => {
+    emitUpdateStatus({
+      status: 'available',
+      currentVersion,
+      version: info.version,
+      downloadUrl: LATEST_RELEASE_URL,
+    });
+  });
+  autoUpdater.on('update-not-available', () => {
+    emitUpdateStatus({ status: 'not-available', currentVersion });
+  });
+  autoUpdater.on('download-progress', (prog) => {
+    emitUpdateStatus({
+      status: 'downloading',
+      currentVersion,
+      version: lastUpdateStatus.version,
+      percent: Math.round(prog.percent || 0),
+    });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    emitUpdateStatus({
+      status: 'downloaded',
+      currentVersion,
+      version: info.version,
+    });
+  });
+  autoUpdater.on('error', (err) => {
+    emitUpdateStatus({
+      status: 'error',
+      currentVersion,
+      downloadUrl: LATEST_RELEASE_URL,
+      message: err instanceof Error ? err.message : String(err),
+    });
+  });
+
+  ipcMain.handle('uniwave:checkForUpdates', async (): Promise<UpdateStatus> => {
+    if (!app.isPackaged) {
+      return { status: 'not-available', currentVersion };
+    }
+    try {
+      await autoUpdater.checkForUpdates();
+      return lastUpdateStatus;
+    } catch (err) {
+      const next: UpdateStatus = {
+        status: 'error',
+        currentVersion,
+        downloadUrl: LATEST_RELEASE_URL,
+        message: err instanceof Error ? err.message : String(err),
+      };
+      emitUpdateStatus(next);
+      return next;
+    }
+  });
+
+  ipcMain.handle('uniwave:downloadUpdate', async () => {
+    if (!app.isPackaged) return;
+    try {
+      await autoUpdater.downloadUpdate();
+    } catch {
+      // On unsigned macOS builds, open the release page directly
+      await shell.openExternal(LATEST_RELEASE_URL);
+    }
+  });
+
+  ipcMain.handle('uniwave:installUpdate', async () => {
+    if (!app.isPackaged) return;
+    autoUpdater.quitAndInstall(false, true);
+  });
 }
 
 app.whenReady().then(async () => {
@@ -739,6 +826,13 @@ app.whenReady().then(async () => {
   ytdlpWorkerPool.warmUp();
   registerIpcHandlers();
   createWindow();
+
+  // Check for updates quietly 5 seconds after launch in packaged builds
+  if (app.isPackaged) {
+    setTimeout(() => {
+      autoUpdater.checkForUpdates().catch(() => {});
+    }, 5000);
+  }
 
   // Global hardware media keys (keyboard & Bluetooth headphones)
   try {

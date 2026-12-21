@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppSettings, MusicSource, RadioRequest, UniWaveAPI, UnifiedPlaylist, UnifiedTrack } from './types';
+import { AppSettings, MusicSource, RadioRequest, UniWaveAPI, UnifiedPlaylist, UnifiedTrack, UpdateStatus } from './types';
 
 const api: UniWaveAPI = {
   searchAll: (query: string, sources?: MusicSource[]) =>
@@ -52,6 +52,14 @@ const api: UniWaveAPI = {
       cb(action);
     ipcRenderer.on('uniwave:mediaKey', listener);
     return () => ipcRenderer.removeListener('uniwave:mediaKey', listener);
+  },
+  checkForUpdates: () => ipcRenderer.invoke('uniwave:checkForUpdates'),
+  downloadUpdate: () => ipcRenderer.invoke('uniwave:downloadUpdate'),
+  installUpdate: () => ipcRenderer.invoke('uniwave:installUpdate'),
+  onUpdateStatus: (cb: (status: UpdateStatus) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, status: UpdateStatus) => cb(status);
+    ipcRenderer.on('uniwave:updateStatus', listener);
+    return () => ipcRenderer.removeListener('uniwave:updateStatus', listener);
   },
 };
 
