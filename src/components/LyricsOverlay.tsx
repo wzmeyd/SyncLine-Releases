@@ -238,10 +238,22 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLyrics(null);
+    setSmoothTime(0);
+    propClockRef.current = { time: 0, at: performance.now() };
+    userScrollingUntilRef.current = 0;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
     window.uniwave
       .getLyrics(track)
       .then((res) => {
-        if (!cancelled) setLyrics(res);
+        if (!cancelled) {
+          setLyrics(res);
+          requestAnimationFrame(() => {
+            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+          });
+        }
       })
       .catch(() => {
         if (!cancelled) setLyrics({ synced: false, lines: [], source: 'LRCLIB' });
@@ -284,16 +296,19 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
   useEffect(() => {
     if (performance.now() < userScrollingUntilRef.current) return;
     const container = scrollRef.current;
+    if (!container) return;
     const lineEl = activeLineRef.current;
-    if (activeIndex >= 0 && container && lineEl) {
+    if (activeIndex >= 0 && lineEl) {
       const targetTop =
         lineEl.offsetTop - container.clientHeight / 2 + lineEl.clientHeight / 2;
       container.scrollTo({
         top: Math.max(0, targetTop),
         behavior: 'smooth',
       });
+    } else if (activeIndex < 0) {
+      container.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [activeIndex]);
+  }, [activeIndex, lyrics]);
 
   // Compute letter-by-letter karaoke sweep progress [0..1] with natural vocal pacing
   const activeLineProgress = useMemo(() => {
