@@ -1,0 +1,92 @@
+name: Build & Publish Native Installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to upload assets to'
+        required: true
+        default: 'v0.1.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build native macOS DMG & ZIP (arm64 + x64) with ad-hoc codesign
+        run: |
+          npm run build
+          npx electron-builder --mac dmg zip --arm64 --x64 -c.mac.identity="-" --publish never
+          ls -lh release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-installers
+          path: |
+            release/SyncLine-*-mac-*.dmg
+            release/SyncLine-*-mac-*.zip
+
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build native Windows x64 NSIS Installer
+        run: |
+          npm run build
+          npx electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-installers
+          path: release/SyncLine-Setup-*-x64.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build native Linux x86_64 AppImage
+        run: |
+          npm run build
+          npx electron-builder --linux AppImage --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: release/SyncLine-*-x86_64.AppImage
+
+  publish:
+    needs: [build-mac, build-win, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+      - name: Upload all native installers to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "Publishing to release tag: $TAG"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "${{ github.repository }}" --title "SyncLine $TAG" --notes "Native builds for Windows, macOS (Apple Silicon & Intel), and Linux."
+          fi
+          find all-artifacts -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.AppImage' \) -print -exec \
+            gh release upload "$TAG" {} --repo "${{ github.repository }}" --clobber \;

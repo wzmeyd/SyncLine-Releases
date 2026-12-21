@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: syncline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-syncline_change_me}
+      POSTGRES_DB: syncline
+    volumes:
+      - syncline_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U syncline -d syncline"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 43850
+      NODE_ENV: production
+      DATABASE_URL: postgres://syncline:${POSTGRES_PASSWORD:-syncline_change_me}@postgres:5432/syncline
+    ports:
+      - "43850:43850"
+
+volumes:
+  syncline_pgdata:

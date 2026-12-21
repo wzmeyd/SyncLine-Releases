@@ -1,0 +1,115 @@
+{
+  "name": "uniwave",
+  "version": "0.1.0",
+  "description": "Unified desktop music player for YouTube Music, Spotify, and SoundCloud",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:vite": "vite",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:vite": "vite build",
+    "build": "npm run build:electron && npm run build:vite",
+    "dev": "npm run build:electron && NODE_ENV=development electron .",
+    "start": "npm run build && electron . --no-sandbox",
+    "app": "electron . --no-sandbox",
+    "server": "node server/index.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "dist:linux": "npm run build && electron-builder --linux AppImage",
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "dist:mac": "npm run build && electron-builder --mac zip --arm64 --x64",
+    "dist:all": "npm run build && electron-builder --linux AppImage --win nsis"
+  },
+  "build": {
+    "appId": "dev.syncline.player",
+    "productName": "SyncLine",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server",
+        "filter": [
+          "index.mjs",
+          "db.mjs"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "assets/syncline-icon-512.png",
+      "category": "AudioVideo",
+      "executableName": "syncline",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/syncline-icon.ico",
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SyncLine",
+      "installerIcon": "assets/syncline-icon.ico",
+      "uninstallerIcon": "assets/syncline-icon.ico",
+      "uninstallDisplayName": "SyncLine"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/syncline-icon-512.png",
+      "category": "public.app-category.music",
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "identity": null
+    }
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.3.1",
+    "electron-builder": "^26.18.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

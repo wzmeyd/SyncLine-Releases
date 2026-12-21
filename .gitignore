@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-electron/
+release/
+promo/
+server/node_modules/
+server/data/
+server/.git
+*.log
+*.mp4
+*.wav
+.env
+.env.*
+.DS_Store
