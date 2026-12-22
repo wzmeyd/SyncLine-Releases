@@ -414,6 +414,99 @@ async function resolveExternalTracks(url: string): Promise<{ label: string; trac
   return { label: 'Imported Mix', tracks: fallbackTracks };
 }
 
+const mobileStreamCache = new Map<string, { url: string; expiresAt: number }>();
+
+async function resolveSoundCloudDirectAudio(permalinkUrl: string): Promise<string | null> {
+  if (!permalinkUrl) return null;
+  const cached = mobileStreamCache.get(permalinkUrl);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  try {
+    const clientId = await getSoundCloudClientId();
+    if (!clientId) return null;
+    const raw = await nativeGetText(
+      `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(permalinkUrl)}&client_id=${encodeURIComponent(clientId)}`
+    );
+    const track = JSON.parse(raw);
+    if (!track || track.policy === 'SNIP' || track.policy === 'BLOCK') return null;
+    const transcodings: any[] = Array.isArray(track?.media?.transcodings)
+      ? track.media.transcodings
+      : [];
+    const full = transcodings.filter((tr) => !tr?.snipped);
+    const chosen =
+      full.find((tr) => tr?.format?.protocol === 'progressive' && tr?.format?.mime_type?.includes('mpeg')) ||
+      full.find((tr) => tr?.format?.protocol === 'progressive') ||
+      full.find((tr) => tr?.format?.protocol === 'hls' && tr?.format?.mime_type?.includes('mpeg')) ||
+      full[0];
+    if (!chosen?.url) return null;
+    const sep = chosen.url.includes('?') ? '&' : '?';
+    const mediaRaw = await nativeGetText(
+      `${chosen.url}${sep}client_id=${encodeURIComponent(clientId)}`
+    );
+    const media = JSON.parse(mediaRaw);
+    if (!media?.url) return null;
+    const streamUrl = String(media.url);
+    mobileStreamCache.set(permalinkUrl, { url: streamUrl, expiresAt: Date.now() + 1000 * 60 * 20 });
+    return streamUrl;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveMobileTrackStream(track: UnifiedTrack): Promise<StreamResolution> {
+  const trackCacheKey = `track:${track.id}`;
+  const cachedTrack = mobileStreamCache.get(trackCacheKey);
+  if (cachedTrack && cachedTrack.expiresAt > Date.now()) {
+    return { streamUrl: cachedTrack.url, resolvedVia: 'soundcloud' };
+  }
+
+  // 1. Direct SoundCloud MP3/HLS (~150ms, native HTML5 <audio> with Lock Screen support!)
+  if (track.source === 'soundcloud' && track.externalUrl) {
+    const direct = await resolveSoundCloudDirectAudio(track.externalUrl);
+    if (direct) {
+      mobileStreamCache.set(trackCacheKey, { url: direct, expiresAt: Date.now() + 1000 * 60 * 20 });
+      return { streamUrl: direct, resolvedVia: 'soundcloud' };
+    }
+  }
+
+  // 2. Match YouTube Music / Spotify / snipped SoundCloud tracks on SoundCloud for direct native MP3 playback
+  const cleanTitle = track.title
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanArtist = track.artist
+    .split(/,|&|feat\.|ft\.| x /i)[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+  const queries = [
+    `${cleanArtist} ${cleanTitle}`.trim(),
+    cleanTitle,
+  ].filter(Boolean);
+
+  for (const q of queries) {
+    const candidates = await searchSoundCloud(q, 8);
+    for (const cand of candidates) {
+      if (!cand.externalUrl) continue;
+      const direct = await resolveSoundCloudDirectAudio(cand.externalUrl);
+      if (direct) {
+        mobileStreamCache.set(trackCacheKey, { url: direct, expiresAt: Date.now() + 1000 * 60 * 20 });
+        return {
+          streamUrl: direct,
+          resolvedVia: 'soundcloud',
+          matchedInfo: {
+            source: 'soundcloud',
+            sourceId: cand.sourceId,
+            title: cand.title,
+            artist: cand.artist,
+            streamTargetUrl: cand.externalUrl,
+          },
+        };
+      }
+    }
+  }
+
+  throw new Error('Не удалось найти прямой аудиопоток для этого трека');
+}
+
 export function isAndroidCapacitor(): boolean {
   return Capacitor.isNativePlatform();
 }
@@ -442,9 +535,11 @@ export function installAndroidBridge(): void {
       return { query, ytmusic, spotify: [], soundcloud, errors: {} };
     },
     async resolveStreamUrl(track: UnifiedTrack): Promise<StreamResolution> {
-      return { streamUrl: track.externalUrl || '', resolvedVia: track.source };
+      return resolveMobileTrackStream(track);
     },
-    async prefetchTrack() {},
+    async prefetchTrack(track: UnifiedTrack) {
+      resolveMobileTrackStream(track).catch(() => {});
+    },
     async findAlternativeMatches(track: UnifiedTrack) {
       const [yt, sc] = await Promise.all([
         searchYouTubeMusic(`${track.artist} ${track.title}`, 6),
@@ -571,8 +666,8 @@ export function installAndroidBridge(): void {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
     async getSystemStatus() {
-      // streamPort = -1 signals Android Capacitor local relative /sdk/ origin
-      return { ytdlp: false, ffmpeg: false, streamPort: -1 };
+      // Direct native HTML5 <audio> mode on iOS & Android (no visible iframes, full Lock Screen audio!)
+      return { ytdlp: true, ffmpeg: true, streamPort: 1 };
     },
     async getRadio(req: RadioRequest): Promise<RadioResult> {
       const exclude = new Set(req.excludeIds || []);

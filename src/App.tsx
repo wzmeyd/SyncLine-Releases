@@ -598,6 +598,8 @@ export const App: React.FC = () => {
   );
 
   const ensureAudioAnalyser = useCallback((): AnalyserNode | null => {
+    // On iOS/Android Capacitor, keep raw HTML5 <audio> (Web Audio API stops when iPhone screen locks)
+    if (isAndroidCapacitor()) return null;
     const audio = audioRef.current;
     if (!audio) return null;
     try {
@@ -862,6 +864,12 @@ export const App: React.FC = () => {
       // Stop previous audio immediately on track switch for snappy feel
       if (audioRef.current) {
         audioRef.current.pause();
+        // Unlock iOS WKWebView audio element synchronously inside the user tap gesture before any await
+        if (isAndroidCapacitor() && opts?.autoPlay !== false) {
+          try {
+            audioRef.current.load();
+          } catch {}
+        }
       }
       setCurrentTime(opts?.initialPosition || 0);
       setDuration(track.duration || 0);
@@ -2040,8 +2048,20 @@ export const App: React.FC = () => {
           onNotify={notify}
         />
       )}
-      <audio ref={deckARef} crossOrigin="anonymous" preload="auto" {...audioDeckEvents} />
-      <audio ref={deckBRef} crossOrigin="anonymous" preload="auto" {...audioDeckEvents} />
+      <audio
+        ref={deckARef}
+        crossOrigin={isAndroidCapacitor() ? undefined : 'anonymous'}
+        playsInline
+        preload="auto"
+        {...audioDeckEvents}
+      />
+      <audio
+        ref={deckBRef}
+        crossOrigin={isAndroidCapacitor() ? undefined : 'anonymous'}
+        playsInline
+        preload="auto"
+        {...audioDeckEvents}
+      />
 
       <div className="app-body">
         {/* Left Sidebar */}

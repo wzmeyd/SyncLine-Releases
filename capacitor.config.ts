@@ -33,6 +33,7 @@ const config: CapacitorConfig = {
     allowsLinkPreview: false,
     contentInset: 'never',
     preferredContentMode: 'mobile',
+    scrollEnabled: false,
   },
 };
 
