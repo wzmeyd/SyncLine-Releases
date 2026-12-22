@@ -693,8 +693,8 @@ export function installAndroidBridge(): void {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
     async getSystemStatus() {
-      // Direct native HTML5 <audio> mode on iOS & Android (no visible iframes, full Lock Screen audio!)
-      return { ytdlp: true, ffmpeg: true, streamPort: 1 };
+      // Invisible HTTPS SDK engine on iOS/Android (handles YouTube + SoundCloud DRM seamlessly!)
+      return { ytdlp: false, ffmpeg: false, streamPort: -1 };
     },
     async getRadio(req: RadioRequest): Promise<RadioResult> {
       const exclude = new Set(req.excludeIds || []);

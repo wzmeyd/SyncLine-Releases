@@ -4403,9 +4403,20 @@ body,
     display: none;
   }
 
-  /* Never show embedded iframe mini-players on mobile */
+  /* Keep HTTPS SDK playback engine completely invisible on mobile (alive inside viewport for iOS audio, zero visible UI!) */
   .official-sdk-dock {
-    display: none !important;
+    position: fixed !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: 200px !important;
+    height: 200px !important;
+    opacity: 0.001 !important;
+    pointer-events: none !important;
+    overflow: hidden !important;
+    z-index: -1 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
 
   .main-content {

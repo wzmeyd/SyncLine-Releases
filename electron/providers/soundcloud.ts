@@ -315,10 +315,16 @@ export async function resolveSoundCloudDirectStream(
       : [];
     if (transcodings.length === 0) return null;
 
-    // Prefer non-snipped progressive MP3 (full HTTP Range support & instant startup)
-    const fullTranscodings = transcodings.filter((tr) => !tr?.snipped);
+    // Prefer non-snipped unencrypted MP3/Opus (skip FairPlay/Widevine DRM cbcs aac_160k streams!)
+    const fullTranscodings = transcodings.filter(
+      (tr) =>
+        !tr?.snipped &&
+        (tr?.format?.protocol === 'progressive' ||
+          String(tr?.preset || '').startsWith('mp3') ||
+          String(tr?.preset || '').startsWith('opus'))
+    );
     if (fullTranscodings.length === 0) {
-      throw new Error('SC_SNIP_PREVIEW');
+      return null;
     }
     const chosen =
       fullTranscodings.find(

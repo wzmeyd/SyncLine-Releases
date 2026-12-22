@@ -169,7 +169,10 @@ export const OfficialSdkDock = forwardRef<OfficialSdkHandle, OfficialSdkDockProp
 
     if (!enabled || !streamPort) return null;
 
-    const base = streamPort < 0 ? '.' : `http://127.0.0.1:${streamPort}`;
+    const base =
+      streamPort < 0
+        ? 'https://syncwave-d99a41b53d61.herokuapp.com'
+        : `http://127.0.0.1:${streamPort}`;
     // YouTube API ToS requires the YouTube player to remain visible (>= 200x200px) while playing
     const visible = Boolean(activeProvider && currentTrack);
     const isYt = activeProvider === 'ytmusic';
