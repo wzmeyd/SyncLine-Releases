@@ -28,6 +28,12 @@ const config: CapacitorConfig = {
     captureInput: true,
     webContentsDebuggingEnabled: true,
   },
+  ios: {
+    backgroundColor: '#09090b',
+    allowsLinkPreview: false,
+    contentInset: 'automatic',
+    preferredContentMode: 'mobile',
+  },
 };
 
 export default config;

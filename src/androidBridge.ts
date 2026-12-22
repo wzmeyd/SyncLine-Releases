@@ -426,7 +426,7 @@ export function installAndroidBridge(): void {
   const ANDROID_VERSION = '0.1.0';
   let latestApkUrl = 'https://github.com/wzmeyd/SyncLine-Releases/releases/latest';
 
-  if (Capacitor.isNativePlatform()) {
+  if (Capacitor.getPlatform() === 'android') {
     SyncLineAudio.addListener('mediaAction', ({ action }) => {
       for (const cb of mediaListeners) cb(action);
     }).catch(() => {});
@@ -622,14 +622,16 @@ export function installAndroidBridge(): void {
     },
     async checkForUpdates(): Promise<UpdateStatus> {
       try {
+        const isIos = Capacitor.getPlatform() === 'ios';
         const raw = await nativeGetText(
           'https://api.github.com/repos/wzmeyd/SyncLine-Releases/releases/latest',
-          { 'User-Agent': 'SyncLine-Android' }
+          { 'User-Agent': isIos ? 'SyncLine-iOS' : 'SyncLine-Android' }
         );
         const rel = JSON.parse(raw);
         const remoteVer = String(rel?.tag_name || '').replace(/^v/i, '');
-        const apkAsset = (rel?.assets || []).find((a: any) => /\.apk$/i.test(String(a?.name || '')));
-        if (apkAsset?.browser_download_url) latestApkUrl = String(apkAsset.browser_download_url);
+        const extRegex = isIos ? /\.ipa$/i : /\.apk$/i;
+        const mobileAsset = (rel?.assets || []).find((a: any) => extRegex.test(String(a?.name || '')));
+        if (mobileAsset?.browser_download_url) latestApkUrl = String(mobileAsset.browser_download_url);
         const status: UpdateStatus =
           remoteVer && remoteVer !== ANDROID_VERSION
             ? { status: 'available', currentVersion: ANDROID_VERSION, version: remoteVer, downloadUrl: latestApkUrl }
