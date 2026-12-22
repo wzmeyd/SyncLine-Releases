@@ -25,7 +25,7 @@ All installers are built transparently from this repository via GitHub Actions.
 | **macOS** | Apple Silicon M1–M4 (`.dmg`) | [SyncLine-0.1.0-mac-arm64.dmg](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-mac-arm64.dmg) |
 | **macOS** | Intel `x64` (`.dmg`) | [SyncLine-0.1.0-mac-x64.dmg](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-mac-x64.dmg) |
 | **Android** | Universal (`.apk`) | [SyncLine-0.1.0-android.apk](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-android.apk) |
-| **Linux** | `x86_64` (`.AppImage`) | [SyncLine-0.1.0-linux-x86_64.AppImage](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-linux-x86_64.AppImage) |
+| **Linux** | `x86_64` (`.AppImage`) | [SyncLine-0.1.0-x86_64.AppImage](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-x86_64.AppImage) |
 
 ---
 
@@ -66,7 +66,7 @@ Because SyncLine is a free solo open-source project without paid Microsoft/Apple
 - **Android:** allow installing unknown apps for your browser/Telegram, then install the `.apk`.
 - **Linux:**
   ```bash
-  chmod +x SyncLine-0.1.0-linux-x86_64.AppImage && ./SyncLine-0.1.0-linux-x86_64.AppImage
+  chmod +x SyncLine-0.1.0-x86_64.AppImage && ./SyncLine-0.1.0-x86_64.AppImage
   ```
 
 ---
