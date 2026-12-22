@@ -196,6 +196,7 @@ export const App: React.FC = () => {
   // Player & Queue state (Dual-Deck Instant Swap)
   const deckARef = useRef<HTMLAudioElement | null>(null);
   const deckBRef = useRef<HTMLAudioElement | null>(null);
+  const iosBgKeepAliveRef = useRef<HTMLAudioElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const standbyAudioRef = useRef<HTMLAudioElement | null>(null);
   const standbyInfoRef = useRef<{ trackId: string; resolution: StreamResolution } | null>(null);
@@ -708,6 +709,18 @@ export const App: React.FC = () => {
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
   const isOfficialMode = !hasDirectEngine;
+
+  // Keep iOS WKWebView audio session alive in background/Lock Screen while playing
+  useEffect(() => {
+    if (!isAndroidCapacitor()) return;
+    const el = iosBgKeepAliveRef.current;
+    if (!el) return;
+    if (isPlaying) {
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  }, [isPlaying]);
 
   // Stop inactive playback engine when toggling Official SDK vs Direct mode
   useEffect(() => {
@@ -2054,6 +2067,15 @@ export const App: React.FC = () => {
           }}
           onHomeMixesUpdated={setHomeMixes}
           onNotify={notify}
+        />
+      )}
+      {isAndroidCapacitor() && (
+        <audio
+          ref={iosBgKeepAliveRef}
+          loop
+          playsInline
+          preload="auto"
+          src="data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"
         />
       )}
       <audio
