@@ -31,7 +31,7 @@ const config: CapacitorConfig = {
   ios: {
     backgroundColor: '#09090b',
     allowsLinkPreview: false,
-    contentInset: 'automatic',
+    contentInset: 'never',
     preferredContentMode: 'mobile',
   },
 };
