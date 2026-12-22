@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { ChildProcess, spawn } from 'node:child_process';
-import { app, BrowserWindow, globalShortcut, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, session, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { AppStore } from './store';
 import { LocalStreamServer } from './streamServer';
@@ -144,15 +144,27 @@ function createWindow(): void {
     }
   );
 
+  nativeTheme.themeSource = 'dark';
+
   mainWindow = new BrowserWindow({
     width: 1340,
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#141415',
+    backgroundColor: '#0e0e11',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    title: 'SyncLine — YouTube Music · Spotify · SoundCloud',
+    title: 'SyncLine',
     autoHideMenuBar: true,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform !== 'darwin'
+      ? {
+          titleBarOverlay: {
+            color: '#0e0e11',
+            symbolColor: '#d4d4d8',
+            height: 34,
+          },
+        }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

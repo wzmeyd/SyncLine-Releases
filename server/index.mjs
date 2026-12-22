@@ -1028,6 +1028,51 @@ const server = http.createServer(async (req, res) => {
       return jsonRes(res, 200, { friends: myFriends, friendRequests: myReqs });
     }
 
+    if (pathname === '/api/dm/unread' && req.method === 'GET') {
+      const user = await getAuthUser(req);
+      if (!user) return jsonRes(res, 401, { error: 'Не авторизован' });
+      const unread = await db.getUnreadDmCounts(user.id);
+      return jsonRes(res, 200, { unread });
+    }
+
+    if (pathname.startsWith('/api/dm/') && req.method === 'GET') {
+      const user = await getAuthUser(req);
+      if (!user) return jsonRes(res, 401, { error: 'Не авторизован' });
+      const friendId = decodeURIComponent(pathname.slice('/api/dm/'.length));
+      if (!friendId) return jsonRes(res, 400, { error: 'Не указан пользователь' });
+      await db.markDirectMessagesRead(user.id, friendId);
+      const messages = await db.getDirectMessages(user.id, friendId, 100);
+      const unread = await db.getUnreadDmCounts(user.id);
+      return jsonRes(res, 200, { messages, unread });
+    }
+
+    if (pathname.startsWith('/api/dm/') && req.method === 'POST') {
+      const user = await getAuthUser(req);
+      if (!user) return jsonRes(res, 401, { error: 'Не авторизован' });
+      const friendId = decodeURIComponent(pathname.slice('/api/dm/'.length));
+      if (!friendId) return jsonRes(res, 400, { error: 'Не указан пользователь' });
+      const body = await readJsonBody(req);
+      const text = String(body.text || '').trim().slice(0, 1000);
+      const track = body.track && typeof body.track === 'object' ? body.track : null;
+      if (!text && !track) return jsonRes(res, 400, { error: 'Пустое сообщение' });
+      const message = await db.addDirectMessage({
+        id: `dm_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        senderId: user.id,
+        receiverId: friendId,
+        text,
+        track,
+        createdAt: Date.now(),
+      });
+      const payload = {
+        type: 'dm_message',
+        message,
+        sender: sanitizeUser(user),
+      };
+      sendToUser(friendId, payload);
+      sendToUser(user.id, payload);
+      return jsonRes(res, 200, { message });
+    }
+
     if (pathname === '/api/friends/remove' && req.method === 'POST') {
       const user = await getAuthUser(req);
       if (!user) return jsonRes(res, 401, { error: 'Не авторизован' });
@@ -1148,9 +1193,10 @@ wss.on('connection', async (ws, req) => {
   if (!userSockets.has(userId)) userSockets.set(userId, new Set());
   userSockets.get(userId).add(ws);
 
-  const [friends, friendRequests] = await Promise.all([
+  const [friends, friendRequests, unreadDmCounts] = await Promise.all([
     getFriendsForUser(userId),
     getFriendRequestsForUser(userId),
+    db.getUnreadDmCounts(userId),
   ]);
   if (ws.readyState === 1) {
     ws.send(
@@ -1159,6 +1205,7 @@ wss.on('connection', async (ws, req) => {
         user: sanitizeUser(initialUser),
         friends,
         friendRequests,
+        unreadDmCounts,
       })
     );
   }

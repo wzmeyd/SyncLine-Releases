@@ -175,6 +175,18 @@ class PostgresAdapter {
         created_at BIGINT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_uploads_user ON user_uploads(user_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS direct_messages (
+        id TEXT PRIMARY KEY,
+        sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        receiver_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        text TEXT NOT NULL DEFAULT '',
+        track_json TEXT,
+        read_at BIGINT,
+        created_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_dm_pair ON direct_messages(sender_id, receiver_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_dm_receiver_unread ON direct_messages(receiver_id, read_at);
     `);
   }
 
@@ -577,6 +589,60 @@ class PostgresAdapter {
     };
   }
 
+  async addDirectMessage({ id, senderId, receiverId, text, track, createdAt }) {
+    const ts = createdAt || Date.now();
+    await this.pool.query(
+      'INSERT INTO direct_messages (id, sender_id, receiver_id, text, track_json, read_at, created_at) VALUES ($1, $2, $3, $4, $5, NULL, $6)',
+      [id, senderId, receiverId, String(text || '').slice(0, 1000), track ? JSON.stringify(track) : null, ts]
+    );
+    return {
+      id,
+      senderId,
+      receiverId,
+      text: String(text || '').slice(0, 1000),
+      track: track || null,
+      readAt: null,
+      createdAt: ts,
+    };
+  }
+
+  async getDirectMessages(userA, userB, limit = 80) {
+    const res = await this.pool.query(
+      `SELECT id, sender_id, receiver_id, text, track_json, read_at, created_at
+       FROM direct_messages
+       WHERE (sender_id = $1 AND receiver_id = $2) OR (sender_id = $2 AND receiver_id = $1)
+       ORDER BY created_at DESC
+       LIMIT $3`,
+      [userA, userB, limit]
+    );
+    return res.rows.reverse().map((r) => ({
+      id: r.id,
+      senderId: r.sender_id,
+      receiverId: r.receiver_id,
+      text: r.text || '',
+      track: r.track_json ? JSON.parse(r.track_json) : null,
+      readAt: r.read_at ? Number(r.read_at) : null,
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  async markDirectMessagesRead(receiverId, senderId) {
+    await this.pool.query(
+      'UPDATE direct_messages SET read_at = $1 WHERE receiver_id = $2 AND sender_id = $3 AND read_at IS NULL',
+      [Date.now(), receiverId, senderId]
+    );
+  }
+
+  async getUnreadDmCounts(userId) {
+    const res = await this.pool.query(
+      'SELECT sender_id, COUNT(*)::int AS cnt FROM direct_messages WHERE receiver_id = $1 AND read_at IS NULL GROUP BY sender_id',
+      [userId]
+    );
+    const out = {};
+    for (const r of res.rows) out[r.sender_id] = Number(r.cnt || 0);
+    return out;
+  }
+
   async listUserUploads(userId) {
     const res = await this.pool.query(
       'SELECT id, user_id, title, artist, mime_type, size_bytes, duration, created_at FROM user_uploads WHERE user_id = $1 ORDER BY created_at DESC',
@@ -755,6 +821,18 @@ class SqliteAdapter {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_uploads_user ON user_uploads(user_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS direct_messages (
+        id TEXT PRIMARY KEY,
+        sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        receiver_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        text TEXT NOT NULL DEFAULT '',
+        track_json TEXT,
+        read_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_dm_pair ON direct_messages(sender_id, receiver_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_dm_receiver_unread ON direct_messages(receiver_id, read_at);
     `);
 
     await this._migrateFromLegacyJsonIfEmpty();
@@ -1198,6 +1276,64 @@ class SqliteAdapter {
     };
   }
 
+  async addDirectMessage({ id, senderId, receiverId, text, track, createdAt }) {
+    const ts = createdAt || Date.now();
+    this.db
+      .prepare(
+        'INSERT INTO direct_messages (id, sender_id, receiver_id, text, track_json, read_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)'
+      )
+      .run(id, senderId, receiverId, String(text || '').slice(0, 1000), track ? JSON.stringify(track) : null, ts);
+    return {
+      id,
+      senderId,
+      receiverId,
+      text: String(text || '').slice(0, 1000),
+      track: track || null,
+      readAt: null,
+      createdAt: ts,
+    };
+  }
+
+  async getDirectMessages(userA, userB, limit = 80) {
+    const rows = this.db
+      .prepare(
+        `SELECT id, sender_id, receiver_id, text, track_json, read_at, created_at
+         FROM direct_messages
+         WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+         ORDER BY created_at DESC
+         LIMIT ?`
+      )
+      .all(userA, userB, userB, userA, limit);
+    return rows.reverse().map((r) => ({
+      id: r.id,
+      senderId: r.sender_id,
+      receiverId: r.receiver_id,
+      text: r.text || '',
+      track: r.track_json ? JSON.parse(r.track_json) : null,
+      readAt: r.read_at ? Number(r.read_at) : null,
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  async markDirectMessagesRead(receiverId, senderId) {
+    this.db
+      .prepare(
+        'UPDATE direct_messages SET read_at = ? WHERE receiver_id = ? AND sender_id = ? AND read_at IS NULL'
+      )
+      .run(Date.now(), receiverId, senderId);
+  }
+
+  async getUnreadDmCounts(userId) {
+    const rows = this.db
+      .prepare(
+        'SELECT sender_id, COUNT(*) AS cnt FROM direct_messages WHERE receiver_id = ? AND read_at IS NULL GROUP BY sender_id'
+      )
+      .all(userId);
+    const out = {};
+    for (const r of rows) out[r.sender_id] = Number(r.cnt || 0);
+    return out;
+  }
+
   async listUserUploads(userId) {
     const rows = this.db
       .prepare(
@@ -1553,6 +1689,51 @@ class JsonFileAdapter {
     this.data.uploads = (this.data.uploads || []).filter((u) => !(u.id === id && u.userId === userId));
     this._save();
     return this.listUserUploads(userId);
+  }
+
+  async addDirectMessage({ id, senderId, receiverId, text, track, createdAt }) {
+    if (!this.data.directMessages) this.data.directMessages = [];
+    const msg = {
+      id,
+      senderId,
+      receiverId,
+      text: String(text || '').slice(0, 1000),
+      track: track || null,
+      readAt: null,
+      createdAt: createdAt || Date.now(),
+    };
+    this.data.directMessages.push(msg);
+    this._save();
+    return msg;
+  }
+
+  async getDirectMessages(userA, userB, limit = 80) {
+    const list = (this.data.directMessages || []).filter(
+      (m) =>
+        (m.senderId === userA && m.receiverId === userB) ||
+        (m.senderId === userB && m.receiverId === userA)
+    );
+    return list.slice(-limit);
+  }
+
+  async markDirectMessagesRead(receiverId, senderId) {
+    const now = Date.now();
+    for (const m of this.data.directMessages || []) {
+      if (m.receiverId === receiverId && m.senderId === senderId && !m.readAt) {
+        m.readAt = now;
+      }
+    }
+    this._save();
+  }
+
+  async getUnreadDmCounts(userId) {
+    const out = {};
+    for (const m of this.data.directMessages || []) {
+      if (m.receiverId === userId && !m.readAt) {
+        out[m.senderId] = (out[m.senderId] || 0) + 1;
+      }
+    }
+    return out;
   }
 }
 

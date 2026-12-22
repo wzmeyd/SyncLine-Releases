@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  DirectMessage,
   HomeMix,
   MusicSource,
   NostalgiaPlaylist,
@@ -155,6 +156,11 @@ export const App: React.FC = () => {
   const [incomingInvite, setIncomingInvite] = useState<RoomInvite | null>(null);
   const [incomingFriendReq, setIncomingFriendReq] = useState<SocialUser | null>(null);
   const [respondingFriendReq, setRespondingFriendReq] = useState(false);
+  const [unreadDmCounts, setUnreadDmCounts] = useState<Record<string, number>>({});
+  const [latestDmEvent, setLatestDmEvent] = useState<{
+    message: DirectMessage;
+    sender: SocialUser;
+  } | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const activeRoomRef = useRef<RoomState | null>(null);
@@ -1433,6 +1439,24 @@ export const App: React.FC = () => {
           setSocialMe(msg.user);
           setFriends(msg.friends || []);
           if (msg.friendRequests) setFriendRequests(msg.friendRequests);
+          if (msg.unreadDmCounts && typeof msg.unreadDmCounts === 'object') {
+            setUnreadDmCounts(msg.unreadDmCounts);
+          }
+        } else if (msg.type === 'dm_message' && msg.message && msg.sender) {
+          setLatestDmEvent({ message: msg.message, sender: msg.sender });
+          if (msg.sender.id !== socialMe?.id && msg.message.senderId !== socialMe?.id) {
+            setUnreadDmCounts((prev) => ({
+              ...prev,
+              [msg.message.senderId]: (prev[msg.message.senderId] || 0) + 1,
+            }));
+            const preview = msg.message.text
+              ? tr('Сообщение от {name}: {text}', {
+                  name: msg.sender.displayName,
+                  text: String(msg.message.text).slice(0, 60),
+                })
+              : tr('{name} отправил(а) вам трек', { name: msg.sender.displayName });
+            notify(preview);
+          }
         } else if (msg.type === 'friends_list') {
           setFriends(msg.friends || []);
         } else if (msg.type === 'friend_requests') {
@@ -1963,6 +1987,11 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
+      {!isAndroidCapacitor() && (
+        <div className="window-titlebar">
+          <span className="window-titlebar-label">SyncLine</span>
+        </div>
+      )}
       {needsOnboarding && (
         <OnboardingGate
           settings={settings}
@@ -2038,33 +2067,45 @@ export const App: React.FC = () => {
             >
               <Users size={16} strokeWidth={1.5} />
               <span>{tr('Друзья и Комнаты')}</span>
-              {friendRequests.incoming.length > 0 ? (
-                <span
-                  style={{
-                    marginLeft: 'auto',
-                    minWidth: 20,
-                    height: 20,
-                    padding: '0 6px',
-                    borderRadius: 999,
-                    background: '#dc2626',
-                    color: '#fff',
-                    fontSize: 11,
-                    fontWeight: 800,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 0 12px rgba(220, 38, 38, 0.7)',
-                  }}
-                >
-                  {friendRequests.incoming.length}
-                </span>
-              ) : activeRoom ? (
-                <span className="nav-count" style={{ color: '#4cc38a' }}>
-                  Live
-                </span>
-              ) : friends.filter((f) => f.online).length > 0 ? (
-                <span className="nav-count">{friends.filter((f) => f.online).length}</span>
-              ) : null}
+              {(() => {
+                const totalUnread =
+                  friendRequests.incoming.length +
+                  Object.values(unreadDmCounts).reduce((a, b) => a + b, 0);
+                if (totalUnread > 0) {
+                  return (
+                    <span
+                      style={{
+                        marginLeft: 'auto',
+                        minWidth: 20,
+                        height: 20,
+                        padding: '0 6px',
+                        borderRadius: 999,
+                        background: '#dc2626',
+                        color: '#fff',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: '0 0 12px rgba(220, 38, 38, 0.7)',
+                      }}
+                    >
+                      {totalUnread}
+                    </span>
+                  );
+                }
+                if (activeRoom) {
+                  return (
+                    <span className="nav-count" style={{ color: '#4cc38a' }}>
+                      Live
+                    </span>
+                  );
+                }
+                if (friends.filter((f) => f.online).length > 0) {
+                  return <span className="nav-count">{friends.filter((f) => f.online).length}</span>;
+                }
+                return null;
+              })()}
             </button>
 
             <button
@@ -2922,6 +2963,9 @@ export const App: React.FC = () => {
               friends={friends}
               friendRequests={friendRequests}
               onFriendRequestsChanged={setFriendRequests}
+              unreadDmCounts={unreadDmCounts}
+              onUnreadDmCountsChanged={setUnreadDmCounts}
+              latestDmEvent={latestDmEvent}
               feedPosts={feedPosts}
               activeRoom={activeRoom}
               currentTrack={currentTrack}

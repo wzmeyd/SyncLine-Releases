@@ -113,6 +113,16 @@ export interface RoomMessage {
   createdAt: number;
 }
 
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  text: string;
+  track: UnifiedTrack | null;
+  readAt: number | null;
+  createdAt: number;
+}
+
 export interface RoomState {
   code: string;
   name: string;

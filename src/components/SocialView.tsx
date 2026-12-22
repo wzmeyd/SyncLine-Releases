@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  DirectMessage,
   RoomState,
   SocialPost,
   SocialUser,
@@ -50,6 +51,9 @@ interface SocialViewProps {
   friends: SocialUser[];
   friendRequests: { incoming: SocialUser[]; outgoing: SocialUser[] };
   onFriendRequestsChanged: (reqs: { incoming: SocialUser[]; outgoing: SocialUser[] }) => void;
+  unreadDmCounts?: Record<string, number>;
+  onUnreadDmCountsChanged?: (counts: Record<string, number>) => void;
+  latestDmEvent?: { message: DirectMessage; sender: SocialUser } | null;
   feedPosts: SocialPost[];
   activeRoom: RoomState | null;
   currentTrack: UnifiedTrack | null;
@@ -107,6 +111,9 @@ export const SocialView: React.FC<SocialViewProps> = ({
   friends,
   friendRequests,
   onFriendRequestsChanged,
+  unreadDmCounts = {},
+  onUnreadDmCountsChanged,
+  latestDmEvent,
   feedPosts,
   activeRoom,
   currentTrack,
@@ -168,6 +175,93 @@ export const SocialView: React.FC<SocialViewProps> = ({
     expiresInSec: number;
   } | null>(null);
   const [loadingDeviceCode, setLoadingDeviceCode] = useState(false);
+
+  // Direct Message (DM) friend chat state
+  const [activeDmFriend, setActiveDmFriend] = useState<SocialUser | null>(null);
+  const [dmMessages, setDmMessages] = useState<DirectMessage[]>([]);
+  const [loadingDm, setLoadingDm] = useState(false);
+  const [dmInput, setDmInput] = useState('');
+  const [sendingDm, setSendingDm] = useState(false);
+  const dmEndRef = useRef<HTMLDivElement | null>(null);
+
+  const openDmWithFriend = async (friend: SocialUser) => {
+    setActiveDmFriend(friend);
+    setDmInput('');
+    if (!settings.social?.token) return;
+    setLoadingDm(true);
+    try {
+      const base = settings.social.serverUrl.replace(/\/$/, '');
+      const res = await fetch(`${base}/api/dm/${encodeURIComponent(friend.id)}`, {
+        headers: { Authorization: `Bearer ${settings.social.token}` },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setDmMessages(json.messages || []);
+        if (json.unread && onUnreadDmCountsChanged) {
+          onUnreadDmCountsChanged(json.unread);
+        }
+      }
+    } finally {
+      setLoadingDm(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!latestDmEvent || !activeDmFriend) return;
+    const { message } = latestDmEvent;
+    const isForThisChat =
+      message.senderId === activeDmFriend.id || message.receiverId === activeDmFriend.id;
+    if (!isForThisChat) return;
+    setDmMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+    if (message.senderId === activeDmFriend.id && settings.social?.token) {
+      const base = settings.social.serverUrl.replace(/\/$/, '');
+      fetch(`${base}/api/dm/${encodeURIComponent(activeDmFriend.id)}`, {
+        headers: { Authorization: `Bearer ${settings.social.token}` },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j?.unread && onUnreadDmCountsChanged) onUnreadDmCountsChanged(j.unread);
+        })
+        .catch(() => {});
+    }
+  }, [latestDmEvent, activeDmFriend, settings.social?.serverUrl, settings.social?.token, onUnreadDmCountsChanged]);
+
+  useEffect(() => {
+    if (activeDmFriend) {
+      dmEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [dmMessages, activeDmFriend]);
+
+  const handleSendDm = async (e?: React.FormEvent, attachTrack?: UnifiedTrack | null) => {
+    if (e) e.preventDefault();
+    if (!activeDmFriend || !settings.social?.token) return;
+    const text = dmInput.trim();
+    if (!text && !attachTrack) return;
+    setSendingDm(true);
+    try {
+      const base = settings.social.serverUrl.replace(/\/$/, '');
+      const res = await fetch(`${base}/api/dm/${encodeURIComponent(activeDmFriend.id)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.social.token}`,
+        },
+        body: JSON.stringify({ text, track: attachTrack || null }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || tr('Не удалось отправить сообщение'));
+      if (json.message) {
+        setDmMessages((prev) =>
+          prev.some((m) => m.id === json.message.id) ? prev : [...prev, json.message]
+        );
+      }
+      setDmInput('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : tr('Не удалось отправить сообщение'), 'error');
+    } finally {
+      setSendingDm(false);
+    }
+  };
 
   // Sub-tabs
   const [subTab, setSubTab] = useState<'feed' | 'rooms' | 'discover' | 'profile'>(
@@ -1822,6 +1916,33 @@ export const SocialView: React.FC<SocialViewProps> = ({
                     )}
 
                     <div className="friend-card-actions">
+                      <button
+                        className="secondary-btn"
+                        style={{ position: 'relative' }}
+                        onClick={() => openDmWithFriend(fr)}
+                      >
+                        <MessageCircle size={15} /> {tr('Чат')}
+                        {(unreadDmCounts[fr.id] || 0) > 0 && (
+                          <span
+                            style={{
+                              minWidth: 18,
+                              height: 18,
+                              padding: '0 5px',
+                              borderRadius: 999,
+                              background: '#dc2626',
+                              color: '#fff',
+                              fontSize: 10.5,
+                              fontWeight: 800,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {unreadDmCounts[fr.id]}
+                          </span>
+                        )}
+                      </button>
+
                       {fr.online && (fr.nowPlaying?.track || fr.roomId) && (
                         <button
                           className="primary-btn"
@@ -2215,6 +2336,188 @@ export const SocialView: React.FC<SocialViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {activeDmFriend && (
+        <div className="modal-overlay" onClick={() => setActiveDmFriend(null)}>
+          <div
+            className="modal-card"
+            style={{
+              maxWidth: 520,
+              width: '100%',
+              height: 'min(620px, 84vh)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              padding: 18,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingBottom: 10,
+                borderBottom: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+                onClick={() => {
+                  const uname = activeDmFriend.username;
+                  setActiveDmFriend(null);
+                  openUserProfile(uname);
+                }}
+              >
+                <div style={{ position: 'relative' }}>
+                  <UserAvatar user={activeDmFriend} size="md" />
+                  <span
+                    className="avatar-status-dot"
+                    style={{ background: activeDmFriend.online ? '#22c55e' : '#64748b' }}
+                  />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>{activeDmFriend.displayName}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    @{activeDmFriend.username} •{' '}
+                    {activeDmFriend.online ? tr('В сети') : tr('Офлайн')}
+                  </div>
+                </div>
+              </div>
+              <button className="icon-action-btn" onClick={() => setActiveDmFriend(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                padding: '4px 2px',
+              }}
+            >
+              {loadingDm ? (
+                <div className="empty-state" style={{ padding: 32 }}>
+                  <Loader2 size={24} className="spin" />
+                </div>
+              ) : dmMessages.length === 0 ? (
+                <div className="empty-state" style={{ padding: 36 }}>
+                  <MessageCircle size={32} style={{ opacity: 0.35, marginBottom: 8 }} />
+                  <p style={{ margin: 0 }}>{tr('Пока нет сообщений — напишите первым!')}</p>
+                </div>
+              ) : (
+                dmMessages.map((m) => {
+                  const isMine = m.senderId === me.id;
+                  return (
+                    <div
+                      key={m.id}
+                      style={{
+                        alignSelf: isMine ? 'flex-end' : 'flex-start',
+                        maxWidth: '82%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: '9px 13px',
+                        borderRadius: isMine ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                        background: isMine ? 'rgba(220, 38, 38, 0.22)' : 'var(--bg-elevated)',
+                        border: isMine
+                          ? '1px solid rgba(220, 38, 38, 0.42)'
+                          : '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      {m.text && (
+                        <div style={{ fontSize: 13.5, lineHeight: 1.4, wordBreak: 'break-word' }}>
+                          {m.text}
+                        </div>
+                      )}
+                      {m.track && (
+                        <div
+                          className="post-track-embed"
+                          style={{ margin: 0, padding: '6px 8px', background: 'rgba(0,0,0,0.28)' }}
+                        >
+                          {m.track.artworkUrl ? (
+                            <img src={m.track.artworkUrl} alt="" className="queue-item-cover" />
+                          ) : (
+                            <div className="queue-item-cover">
+                              <Music2 size={14} />
+                            </div>
+                          )}
+                          <div className="queue-item-meta">
+                            <div className="queue-item-title">{m.track.title}</div>
+                            <div className="queue-item-sub">
+                              <span className="truncate">{m.track.artist}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="primary-btn"
+                            style={{ padding: '6px 9px' }}
+                            onClick={() => onPlayTrack(m.track!)}
+                          >
+                            <Play size={13} />
+                          </button>
+                        </div>
+                      )}
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          color: 'var(--text-muted)',
+                          textAlign: isMine ? 'right' : 'left',
+                        }}
+                      >
+                        {formatTimeAgo(m.createdAt)}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={dmEndRef} />
+            </div>
+
+            <form
+              onSubmit={(e) => handleSendDm(e)}
+              style={{
+                display: 'flex',
+                gap: 8,
+                paddingTop: 8,
+                borderTop: '1px solid var(--border-subtle)',
+              }}
+            >
+              {currentTrack && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  style={{ padding: '0 11px' }}
+                  disabled={sendingDm}
+                  title={tr('Отправить текущий трек в чат')}
+                  onClick={() => handleSendDm(undefined, currentTrack)}
+                >
+                  <Music2 size={15} />
+                </button>
+              )}
+              <input
+                type="text"
+                className="text-input"
+                style={{ flex: 1 }}
+                placeholder={tr('Написать сообщение...')}
+                value={dmInput}
+                onChange={(e) => setDmInput(e.target.value)}
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="primary-btn"
+                disabled={sendingDm || !dmInput.trim()}
+              >
+                {sendingDm ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+              </button>
+            </form>
           </div>
         </div>
       )}

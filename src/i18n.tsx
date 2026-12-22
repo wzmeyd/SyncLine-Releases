@@ -471,6 +471,30 @@ const DICT: Record<string, TranslationEntry> = {
     en: 'You are on the latest version!',
   },
 
+  // === Friend Direct Chat (DM) ===
+  'Чат': { uk: 'Чат', en: 'Chat' },
+  'Написать сообщение...': { uk: 'Написати повідомлення...', en: 'Write a message...' },
+  'Пока нет сообщений — напишите первым!': {
+    uk: 'Поки немає повідомлень — напишіть першим!',
+    en: 'No messages yet — say hi!',
+  },
+  'Отправить текущий трек в чат': {
+    uk: 'Надіслати поточний трек у чат',
+    en: 'Share current track in chat',
+  },
+  'Сообщение от {name}: {text}': {
+    uk: 'Повідомлення від {name}: {text}',
+    en: 'Message from {name}: {text}',
+  },
+  '{name} отправил(а) вам трек': {
+    uk: '{name} надіслав(ла) вам трек',
+    en: '{name} sent you a track',
+  },
+  'Не удалось отправить сообщение': {
+    uk: 'Не вдалося надіслати повідомлення',
+    en: 'Failed to send message',
+  },
+
   // === SettingsView ===
   'Управление гибридным воспроизведением, подключением Spotify и движками потоков': {
     uk: 'Керування мовою, підключенням Spotify, офіційними API та рекомендаціями',
