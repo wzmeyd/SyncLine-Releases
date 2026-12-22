@@ -1,5 +1,5 @@
 import { UnifiedTrack } from '../types';
-import { execYtDlp } from './ytdlp';
+import { DirectStreamInfo, execYtDlp } from './ytdlp';
 
 let cachedClientId: string | null = null;
 let cachedAt = 0;
@@ -284,4 +284,77 @@ export async function importSoundCloudUrl(
   }
 
   return { name: 'SoundCloud', tracks: [] };
+}
+
+/**
+ * Fast pure-HTTPS SoundCloud audio stream resolver (~100ms vs ~2s via yt-dlp).
+ * Prefers progressive MP3 (instant HTTP Range seeking), falls back to HLS.
+ */
+export async function resolveSoundCloudDirectStream(
+  permalinkUrl: string
+): Promise<DirectStreamInfo | null> {
+  try {
+    const clientId = await getSoundCloudClientId();
+    if (!clientId) return null;
+
+    const resolveUrl = `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(
+      permalinkUrl
+    )}&client_id=${encodeURIComponent(clientId)}`;
+    const res = await fetch(resolveUrl, {
+      headers: { 'User-Agent': SC_UA },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    const track: any = await res.json();
+    // Skip 30-second Go+ preview snips so fallback chain automatically resolves the full track
+    if (track?.policy === 'SNIP' || track?.policy === 'BLOCK') {
+      throw new Error('SC_SNIP_PREVIEW');
+    }
+    const transcodings: any[] = Array.isArray(track?.media?.transcodings)
+      ? track.media.transcodings
+      : [];
+    if (transcodings.length === 0) return null;
+
+    // Prefer non-snipped progressive MP3 (full HTTP Range support & instant startup)
+    const fullTranscodings = transcodings.filter((tr) => !tr?.snipped);
+    if (fullTranscodings.length === 0) {
+      throw new Error('SC_SNIP_PREVIEW');
+    }
+    const chosen =
+      fullTranscodings.find(
+        (tr) => tr?.format?.protocol === 'progressive' && tr?.format?.mime_type?.includes('mpeg')
+      ) ||
+      fullTranscodings.find((tr) => tr?.format?.protocol === 'progressive') ||
+      fullTranscodings.find(
+        (tr) => tr?.format?.protocol === 'hls' && tr?.format?.mime_type?.includes('mpeg')
+      ) ||
+      fullTranscodings[0];
+
+    if (!chosen?.url) return null;
+
+    const sep = chosen.url.includes('?') ? '&' : '?';
+    const mediaRes = await fetch(
+      `${chosen.url}${sep}client_id=${encodeURIComponent(clientId)}`,
+      {
+        headers: { 'User-Agent': SC_UA },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (!mediaRes.ok) return null;
+    const mediaJson: any = await mediaRes.json();
+    if (!mediaJson?.url) return null;
+
+    const isProgressive = chosen?.format?.protocol === 'progressive';
+    const isOgg = String(chosen?.format?.mime_type || '').includes('ogg');
+    return {
+      url: String(mediaJson.url),
+      httpHeaders: { 'User-Agent': SC_UA },
+      protocol: isProgressive ? 'https' : 'm3u8_native',
+      ext: isOgg ? 'ogg' : 'mp3',
+      duration: typeof track?.duration === 'number' ? Math.round(track.duration / 1000) : undefined,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message === 'SC_SNIP_PREVIEW') throw err;
+    return null;
+  }
 }

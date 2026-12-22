@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   Heart,
   ListPlus,
@@ -33,7 +33,9 @@ interface TrackRowProps {
   onRemoveFromCurrentPlaylist?: (trackId: string) => void;
 }
 
-export const TrackRow: React.FC<TrackRowProps> = ({
+const hoverPrefetchedIds = new Set<string>();
+
+export const TrackRow: React.FC<TrackRowProps> = React.memo(({
   track,
   index,
   isCurrent,
@@ -51,10 +53,34 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   onRemoveFromCurrentPlaylist,
 }) => {
   const { t } = useI18n();
+  const hoverTimerRef = useRef<number | null>(null);
+
+  const handleMouseEnter = () => {
+    if (isCurrent || hoverPrefetchedIds.has(track.id)) return;
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverPrefetchedIds.add(track.id);
+      if (hoverPrefetchedIds.size > 120) {
+        const first = hoverPrefetchedIds.values().next().value;
+        if (first) hoverPrefetchedIds.delete(first);
+      }
+      window.uniwave?.prefetchTrack?.(track)?.catch?.(() => {});
+    }, 180);
+  };
+
+  const handleMouseLeave = () => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
   return (
     <div
       className={`track-row ${isCurrent ? 'track-row-active' : ''}`}
       onDoubleClick={() => onPlay(track)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
     >
       <button
         className="track-index-btn"
@@ -160,4 +186,4 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       </div>
     </div>
   );
-};
+});

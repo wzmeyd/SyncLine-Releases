@@ -45,7 +45,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { lang, setLang, t } = useI18n();
   const [clientId, setClientId] = useState(settings.spotify.clientId || '');
   const [clientSecret, setClientSecret] = useState(settings.spotify.clientSecret || '');
-  const [ytApiKey, setYtApiKey] = useState(settings.youtubeApiKey || '');
   const [loggingIn, setLoggingIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [resettingRecs, setResettingRecs] = useState(false);
@@ -67,8 +66,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setClientId(settings.spotify.clientId || '');
     setClientSecret(settings.spotify.clientSecret || '');
-    setYtApiKey(settings.youtubeApiKey || '');
-  }, [settings.spotify.clientId, settings.spotify.clientSecret, settings.youtubeApiKey]);
+  }, [settings.spotify.clientId, settings.spotify.clientSecret]);
 
   useEffect(() => {
     window.uniwave.getSystemStatus().then(setSysStatus).catch(() => {});
@@ -341,92 +339,66 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
 
-        {/* Hybrid Playback & YouTube Music Card */}
+        {/* Playback Engine & Diagnostics Card */}
         <section className="settings-card">
           <div className="settings-card-header">
             <div className="card-icon yt-glow">
               <Sliders size={20} />
             </div>
             <div>
-              <h2>{t('Официальные API и воспроизведение')}</h2>
-              <p>{t('Легальные SDK YouTube, SoundCloud, Spotify и открытая база текстов LRCLIB')}</p>
+              <h2>{t('Воспроизведение и аудио-движок')}</h2>
+              <p>{t('Прямой поток Dual-Deck, 6-полосный эквалайзер и автоподбор полных треков')}</p>
             </div>
           </div>
 
           <div className="form-group">
-            <label>{t('YouTube Data API v3 Key (бесплатно в Google Cloud)')}</label>
+            <label>{t('Источник по умолчанию для треков Spotify')}</label>
             <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="password"
-                className="text-input"
-                placeholder="AIzaSy..."
-                value={ytApiKey}
-                onChange={(e) => setYtApiKey(e.target.value)}
-                style={{ flex: 1 }}
-              />
               <button
                 type="button"
-                className="primary-btn"
+                className={settings.preferredMatchSource === 'ytmusic' ? 'primary-btn' : 'secondary-btn'}
                 onClick={async () => {
-                  const updated = await window.uniwave.saveSettings({
-                    youtubeApiKey: ytApiKey.trim(),
-                  });
+                  const updated = await window.uniwave.saveSettings({ preferredMatchSource: 'ytmusic' });
                   onSettingsUpdated(updated);
-                  onNotify(
-                    ytApiKey.trim()
-                      ? t('YouTube Data API v3 подключён (поиск только разрешённых для встраивания треков)')
-                      : t('Ключ YouTube Data API очищен')
-                  );
+                  onNotify(t('Для треков Spotify выбран YouTube Music'));
                 }}
               >
-                {t('Сохранить')}
+                YouTube Music
               </button>
-            </div>
-            <span className="field-help">
-              {t('Бесплатная квота Google — 10 000 запросов/день. Получить ключ:')}{' '}
               <button
                 type="button"
-                className="link-inline"
-                onClick={() =>
-                  window.uniwave.openExternal('https://console.cloud.google.com/apis/library/youtube.googleapis.com')
-                }
+                className={settings.preferredMatchSource === 'soundcloud' ? 'primary-btn' : 'secondary-btn'}
+                onClick={async () => {
+                  const updated = await window.uniwave.saveSettings({ preferredMatchSource: 'soundcloud' });
+                  onSettingsUpdated(updated);
+                  onNotify(t('Для треков Spotify выбран SoundCloud'));
+                }}
               >
-                Google Cloud Console <ExternalLink size={11} />
+                SoundCloud
               </button>
-              . {t('С ключом поиск идёт через официальный YouTube Data API v3 (`videoEmbeddable=true`).')}
-            </span>
+            </div>
           </div>
 
           <div className="diagnostics-box">
             <div className="diag-header">
-              <Server size={16} /> {t('Статус официальных интеграций')}
+              <Server size={16} /> {t('Состояние движка')}
             </div>
             <div className="diag-items">
               <div className="diag-item">
-                <CheckCircle2 size={15} className="ok-color" />
-                <span>{t('YouTube IFrame Player API: Активен (официальный плеер)')}</span>
-              </div>
-              <div className="diag-item">
-                <CheckCircle2 size={15} className="ok-color" />
-                <span>{t('SoundCloud Widget API: Активен (официальный виджет)')}</span>
-              </div>
-              <div className="diag-item">
-                <CheckCircle2 size={15} className="ok-color" />
-                <span>{t('Spotify Embed / OAuth 2.0: Активен')}</span>
-              </div>
-              <div className="diag-item">
-                <CheckCircle2 size={15} className="ok-color" />
-                <span>{t('Тексты песен: LRCLIB (открытая база сообщества)')}</span>
-              </div>
-              <div className="diag-item">
-                <CheckCircle2
-                  size={15}
-                  className={settings.youtubeApiKey ? 'ok-color' : 'err-color'}
-                />
+                <CheckCircle2 size={15} className={sysStatus?.ytdlp ? 'ok-color' : 'err-color'} />
                 <span>
-                  {t('YouTube Data API v3 (официальный поиск):')}{' '}
-                  {settings.youtubeApiKey ? t('Подключён') : t('Добавьте бесплатный ключ выше')}
+                  yt-dlp: {sysStatus?.ytdlp ? t('Активен (прямой поток + эквалайзер)') : t('Не найден (резервный режим виджета)')}
                 </span>
+              </div>
+              <div className="diag-item">
+                <CheckCircle2 size={15} className={sysStatus?.ffmpeg ? 'ok-color' : 'err-color'} />
+                <span>
+                  FFmpeg: {sysStatus?.ffmpeg ? t('Активен') : t('Не найден')}
+                </span>
+              </div>
+              <div className="diag-item">
+                <CheckCircle2 size={15} className="ok-color" />
+                <span>{t('Тексты песен: LRCLIB + расширенный поиск')}</span>
               </div>
             </div>
           </div>

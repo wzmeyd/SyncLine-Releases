@@ -56,12 +56,13 @@ for line in sys.stdin:
 interface PendingJob {
   id: number;
   url: string;
+  priority: 'high' | 'low';
   resolve: (info: DirectStreamInfo) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
 }
 
-const IDLE_SLEEP_MS = 90_000; // Free ~55 MB RAM per worker when idle for 90s
+const IDLE_SLEEP_MS = 300_000; // Keep warm worker alive 5 min between tracks to avoid cold restarts
 
 class SingleWorker {
   private proc: ChildProcessWithoutNullStreams | null = null;
@@ -218,11 +219,12 @@ class YtDlpWorkerPool {
   private ensureInit(): void {
     if (this.initialized) return;
     this.initialized = true;
-    for (let i = 0; i < 2; i++) {
+    // Worker 0 is reserved exclusively for high-priority user clicks; workers 1-2 serve both clicks & background prefetch
+    for (let i = 0; i < 3; i++) {
       const w = new SingleWorker(() => this.drain());
       this.workers.push(w);
     }
-    // Pre-warm first worker immediately
+    // Pre-warm primary click worker immediately
     this.workers[0].start();
   }
 
@@ -239,7 +241,7 @@ class YtDlpWorkerPool {
     return this.workers.some((w) => !w.isFailed());
   }
 
-  extract(url: string): Promise<DirectStreamInfo> {
+  extract(url: string, priority: 'high' | 'low' = 'high'): Promise<DirectStreamInfo> {
     this.ensureInit();
     if (!this.isAvailable()) {
       return Promise.reject(new Error('No warm python yt_dlp workers available'));
@@ -253,17 +255,33 @@ class YtDlpWorkerPool {
         reject(new Error('Warm yt_dlp worker timeout'));
       }, 18000);
 
-      this.queue.push({ id, url, resolve, reject, timer });
+      const job: PendingJob = { id, url, priority, resolve, reject, timer };
+      if (priority === 'high') {
+        this.queue.unshift(job);
+      } else {
+        this.queue.push(job);
+      }
       this.drain();
     });
   }
 
   private drain(): void {
-    while (this.queue.length > 0) {
-      const worker = this.workers.find((w) => w.isAvailable());
-      if (!worker) break;
-      const job = this.queue.shift()!;
-      worker.run(job);
+    let progressed = true;
+    while (progressed && this.queue.length > 0) {
+      progressed = false;
+      for (let i = 0; i < this.queue.length; i++) {
+        const job = this.queue[i];
+        // Worker 0 is strictly reserved for high-priority clicked tracks so prefetch NEVER blocks playback!
+        const candidateWorkers =
+          job.priority === 'high' ? this.workers : this.workers.slice(1);
+        const worker = candidateWorkers.find((w) => w.isAvailable());
+        if (worker) {
+          this.queue.splice(i, 1);
+          worker.run(job);
+          progressed = true;
+          break;
+        }
+      }
     }
   }
 

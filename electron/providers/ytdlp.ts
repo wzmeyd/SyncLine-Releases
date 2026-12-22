@@ -1,9 +1,96 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { MusicSource, UnifiedPlaylist, UnifiedTrack } from '../types';
 import { ytdlpWorkerPool } from './ytdlpWorker';
 
 const execFileAsync = promisify(execFile);
+const MANAGED_BIN_DIR = path.join(os.homedir(), '.config', 'uniwave', 'bin');
+let resolvedYtDlpBin: string | null = null;
+let ensureInFlight: Promise<boolean> | null = null;
+
+function getManagedYtDlpPath(): string {
+  const filename = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+  return path.join(MANAGED_BIN_DIR, filename);
+}
+
+export function getYtDlpBinaryPath(): string {
+  if (resolvedYtDlpBin) return resolvedYtDlpBin;
+  const managed = getManagedYtDlpPath();
+  if (fs.existsSync(managed)) return managed;
+  return 'yt-dlp';
+}
+
+export async function ensureYtDlpBinary(): Promise<boolean> {
+  if (resolvedYtDlpBin) return true;
+  if (ensureInFlight) return ensureInFlight;
+
+  ensureInFlight = (async () => {
+    // 1. Check system yt-dlp first
+    try {
+      await execFileAsync('yt-dlp', ['--version'], { timeout: 4000, windowsHide: true });
+      resolvedYtDlpBin = 'yt-dlp';
+      return true;
+    } catch {
+      // Not in system PATH
+    }
+
+    // 2. Check already-downloaded managed binary
+    const managed = getManagedYtDlpPath();
+    if (fs.existsSync(managed)) {
+      try {
+        await execFileAsync(managed, ['--version'], { timeout: 4000, windowsHide: true });
+        resolvedYtDlpBin = managed;
+        return true;
+      } catch {
+        // Corrupt or incomplete binary — re-download below
+      }
+    }
+
+    // 3. Auto-download official standalone yt-dlp release binary (zero Python needed on Windows/macOS!)
+    const assetName =
+      process.platform === 'win32'
+        ? 'yt-dlp.exe'
+        : process.platform === 'darwin'
+          ? 'yt-dlp_macos'
+          : 'yt-dlp';
+    const downloadUrl = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${assetName}`;
+    const tmpPath = `${managed}.tmp`;
+
+    try {
+      fs.mkdirSync(MANAGED_BIN_DIR, { recursive: true });
+      const res = await fetch(downloadUrl, {
+        redirect: 'follow',
+        headers: { 'User-Agent': 'SyncLine/0.1.0' },
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!res.ok) return false;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length < 1_000_000) return false;
+      fs.writeFileSync(tmpPath, buf);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(tmpPath, 0o755);
+      }
+      fs.renameSync(tmpPath, managed);
+      await execFileAsync(managed, ['--version'], { timeout: 6000, windowsHide: true });
+      resolvedYtDlpBin = managed;
+      return true;
+    } catch {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+      return false;
+    }
+  })().finally(() => {
+    ensureInFlight = null;
+  });
+
+  return ensureInFlight;
+}
 
 export interface DirectStreamInfo {
   url: string;
@@ -14,9 +101,26 @@ export interface DirectStreamInfo {
 }
 
 export async function checkBinaryExists(bin: string): Promise<boolean> {
+  if (bin === 'yt-dlp') {
+    if (resolvedYtDlpBin) return true;
+    if (ensureInFlight) {
+      return Promise.race([
+        ensureInFlight,
+        new Promise<boolean>((r) => setTimeout(() => r(false), 1500)),
+      ]);
+    }
+    const target = getYtDlpBinaryPath();
+    try {
+      await execFileAsync(target, ['--version'], { timeout: 4000, windowsHide: true });
+      resolvedYtDlpBin = target;
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const flag = bin === 'ffmpeg' ? '-version' : '--version';
   try {
-    await execFileAsync(bin, [flag], { timeout: 4000 });
+    await execFileAsync(bin, [flag], { timeout: 4000, windowsHide: true });
     return true;
   } catch {
     return false;
@@ -35,21 +139,23 @@ export async function execYtDlp(
     ...(cookiesBrowser ? ['--cookies-from-browser', cookiesBrowser] : []),
     ...args,
   ];
-  const { stdout } = await execFileAsync('yt-dlp', fullArgs, {
+  const { stdout } = await execFileAsync(getYtDlpBinaryPath(), fullArgs, {
     timeout: timeoutMs,
     maxBuffer: 40 * 1024 * 1024,
+    windowsHide: true,
   });
   return stdout;
 }
 
 export async function extractDirectStream(
   targetUrl: string,
-  cookiesBrowser?: string
+  cookiesBrowser?: string,
+  priority: 'high' | 'low' = 'high'
 ): Promise<DirectStreamInfo> {
   // Fast path: warm persistent Python yt_dlp worker (~850ms vs ~2000ms cold CLI)
   if (!cookiesBrowser && ytdlpWorkerPool.isAvailable()) {
     try {
-      return await ytdlpWorkerPool.extract(targetUrl);
+      return await ytdlpWorkerPool.extract(targetUrl, priority);
     } catch {
       // Fall back cleanly to CLI yt-dlp
     }

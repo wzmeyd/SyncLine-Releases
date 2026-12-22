@@ -14,7 +14,7 @@ import {
   startSpotifyPkceLogin,
   syncUserSpotifyPlaylists,
 } from './providers/spotify';
-import { checkBinaryExists, importPlaylistViaYtDlp } from './providers/ytdlp';
+import { checkBinaryExists, ensureYtDlpBinary, importPlaylistViaYtDlp } from './providers/ytdlp';
 import { ytdlpWorkerPool } from './providers/ytdlpWorker';
 import { findCandidatesForTrack, matchBestAudioSource } from './matcher';
 import { buildRadio, primaryArtistKey } from './radio';
@@ -205,12 +205,19 @@ function registerIpcHandlers(): void {
     };
   });
 
+  const searchCache = new Map<string, { results: SearchResults; expiresAt: number }>();
+
   ipcMain.handle(
     'uniwave:searchAll',
     async (_evt, query: string, sources?: MusicSource[]): Promise<SearchResults> => {
       const cleanQuery = query.trim();
       const activeSources: MusicSource[] =
         sources && sources.length > 0 ? sources : ['ytmusic', 'spotify', 'soundcloud'];
+      const cacheKey = `${cleanQuery.toLowerCase()}::${[...activeSources].sort().join(',')}`;
+      const cachedSearch = searchCache.get(cacheKey);
+      if (cleanQuery && cachedSearch && cachedSearch.expiresAt > Date.now()) {
+        return cachedSearch.results;
+      }
 
       const settings = store.getAll().settings;
       const cookies = settings.ytCookiesBrowser || undefined;
@@ -264,6 +271,13 @@ function registerIpcHandlers(): void {
       }
 
       await Promise.all(tasks);
+      if (results.ytmusic.length + results.soundcloud.length + results.spotify.length > 0) {
+        if (searchCache.size >= 60) {
+          const oldestKey = searchCache.keys().next().value;
+          if (oldestKey) searchCache.delete(oldestKey);
+        }
+        searchCache.set(cacheKey, { results, expiresAt: Date.now() + 1000 * 60 * 10 });
+      }
       return results;
     }
   );
@@ -737,7 +751,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('uniwave:getLyrics', (_evt, track: UnifiedTrack) => {
-    return fetchLyricsForTrack(track, { officialOnly: true });
+    return fetchLyricsForTrack(track, { officialOnly: false });
   });
 
   ipcMain.handle('uniwave:openExternal', async (_evt, url: string) => {
@@ -836,6 +850,7 @@ app.whenReady().then(async () => {
   store = new AppStore();
   await streamServer.start();
   ytdlpWorkerPool.warmUp();
+  ensureYtDlpBinary().catch(() => {});
   registerIpcHandlers();
   createWindow();
 

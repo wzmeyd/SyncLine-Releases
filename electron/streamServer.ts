@@ -1,13 +1,19 @@
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { DirectStreamInfo, extractDirectStream } from './providers/ytdlp';
+import { DirectStreamInfo, extractDirectStream, getYtDlpBinaryPath } from './providers/ytdlp';
+import { resolveSoundCloudDirectStream } from './providers/soundcloud';
 
 interface StreamSession {
   targetUrl: string;
   cookiesBrowser?: string;
   info: DirectStreamInfo;
+  diskCachePath?: string;
+  diskContentType?: string;
   createdAt: number;
 }
 
@@ -21,6 +27,9 @@ interface HeadBufferEntry {
 const HEAD_PREFETCH_BYTES = 512 * 1024; // 512 KB (~30s of Opus audio)
 const MAX_HEAD_CACHE_ENTRIES = 28;
 const STREAM_CACHE_TTL_MS = 1000 * 60 * 45; // 45 minutes
+const DISK_CACHE_MAX_BYTES = 1024 * 1024 * 1024; // 1 GB persistent audio cache
+const DISK_CACHE_MAX_TRACK_BYTES = 35 * 1024 * 1024; // Max 35 MB per cached track
+const DISK_CACHE_DIR = path.join(os.homedir(), '.config', 'uniwave', 'audio-cache');
 
 export class LocalStreamServer {
   private server: http.Server;
@@ -30,10 +39,16 @@ export class LocalStreamServer {
   private inFlightExtractions = new Map<string, Promise<DirectStreamInfo>>();
   private headBufferCache = new Map<string, HeadBufferEntry>();
   private inFlightHeadFetches = new Set<string>();
+  private inFlightDiskCaches = new Set<string>();
   private httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 16, family: 4 } as any);
   private httpAgent = new http.Agent({ keepAlive: true, maxSockets: 16, family: 4 } as any);
 
   constructor() {
+    try {
+      fs.mkdirSync(DISK_CACHE_DIR, { recursive: true });
+    } catch {
+      // ignore
+    }
     this.server = http.createServer((req, res) => {
       this.handleRequest(req, res).catch((err) => {
         console.error('[StreamServer] Error:', err);
@@ -67,7 +82,8 @@ export class LocalStreamServer {
 
   private async getOrExtractInfo(
     targetUrl: string,
-    cookiesBrowser?: string
+    cookiesBrowser?: string,
+    priority: 'high' | 'low' = 'high'
   ): Promise<DirectStreamInfo> {
     const now = Date.now();
     const cached = this.urlCache.get(targetUrl);
@@ -80,7 +96,14 @@ export class LocalStreamServer {
       return existingPromise;
     }
 
-    const extraction = extractDirectStream(targetUrl, cookiesBrowser)
+    const extraction = (async () => {
+      // Ultra-fast SoundCloud direct HTTPS resolver (~100ms vs ~2s via yt-dlp)
+      if (/soundcloud\.com\//i.test(targetUrl)) {
+        const directSc = await resolveSoundCloudDirectStream(targetUrl);
+        if (directSc) return directSc;
+      }
+      return extractDirectStream(targetUrl, cookiesBrowser, priority);
+    })()
       .then((info) => {
         this.urlCache.set(targetUrl, {
           info,
@@ -98,7 +121,8 @@ export class LocalStreamServer {
 
   async prefetchStream(targetUrl: string, cookiesBrowser?: string): Promise<void> {
     try {
-      const info = await this.getOrExtractInfo(targetUrl, cookiesBrowser);
+      if (this.lookupDiskCache(targetUrl)) return;
+      const info = await this.getOrExtractInfo(targetUrl, cookiesBrowser, 'low');
       const isHlsOrDash =
         info.protocol.includes('m3u8') ||
         info.protocol.includes('dash') ||
@@ -229,6 +253,215 @@ export class LocalStreamServer {
     });
   }
 
+  private getDiskCachePaths(targetUrl: string): { audioPath: string; metaPath: string } {
+    const hash = crypto.createHash('sha1').update(targetUrl).digest('hex');
+    return {
+      audioPath: path.join(DISK_CACHE_DIR, `${hash}.audio`),
+      metaPath: path.join(DISK_CACHE_DIR, `${hash}.json`),
+    };
+  }
+
+  private lookupDiskCache(targetUrl: string): { audioPath: string; contentType: string } | null {
+    try {
+      const { audioPath, metaPath } = this.getDiskCachePaths(targetUrl);
+      if (!fs.existsSync(audioPath)) return null;
+      const stat = fs.statSync(audioPath);
+      if (stat.size < 16384) return null;
+      let contentType = 'audio/webm';
+      if (fs.existsSync(metaPath)) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+          if (meta?.contentType) contentType = meta.contentType;
+        } catch {
+          // ignore
+        }
+      }
+      // Touch mtime for LRU
+      const now = new Date();
+      fs.utimes(audioPath, now, now, () => {});
+      return { audioPath, contentType };
+    } catch {
+      return null;
+    }
+  }
+
+  private pruneDiskCacheIfNeeded(): void {
+    try {
+      const files = fs
+        .readdirSync(DISK_CACHE_DIR)
+        .filter((f) => f.endsWith('.audio'))
+        .map((f) => {
+          const full = path.join(DISK_CACHE_DIR, f);
+          const st = fs.statSync(full);
+          return { full, meta: full.replace(/\.audio$/, '.json'), size: st.size, mtime: st.mtimeMs };
+        });
+      let total = files.reduce((s, f) => s + f.size, 0);
+      if (total <= DISK_CACHE_MAX_BYTES) return;
+      files.sort((a, b) => a.mtime - b.mtime);
+      for (const f of files) {
+        if (total <= DISK_CACHE_MAX_BYTES * 0.85) break;
+        try {
+          fs.unlinkSync(f.full);
+          if (fs.existsSync(f.meta)) fs.unlinkSync(f.meta);
+          total -= f.size;
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private cacheTrackToDisk(targetUrl: string, info: DirectStreamInfo, redirectDepth = 0): void {
+    if (redirectDepth > 5) return;
+    if (this.inFlightDiskCaches.has(targetUrl)) return;
+    if (this.lookupDiskCache(targetUrl)) return;
+    this.inFlightDiskCaches.add(targetUrl);
+
+    const { audioPath, metaPath } = this.getDiskCachePaths(targetUrl);
+    const tmpPath = `${audioPath}.tmp`;
+
+    const cleanup = () => {
+      this.inFlightDiskCaches.delete(targetUrl);
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+    };
+
+    try {
+      const target = new URL(info.url);
+      const isHttps = target.protocol === 'https:';
+      const transport = isHttps ? https : http;
+      const req = transport.request(
+        target,
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            ...info.httpHeaders,
+          },
+          agent: isHttps ? this.httpsAgent : this.httpAgent,
+          timeout: 25000,
+        },
+        (res) => {
+          const status = res.statusCode || 0;
+          if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+            res.resume();
+            this.inFlightDiskCaches.delete(targetUrl);
+            const nextUrl = new URL(res.headers.location, target).toString();
+            this.cacheTrackToDisk(targetUrl, { ...info, url: nextUrl }, redirectDepth + 1);
+            return;
+          }
+          if (status !== 200) {
+            res.resume();
+            cleanup();
+            return;
+          }
+          const cl = parseInt(String(res.headers['content-length'] || '0'), 10);
+          if (cl > DISK_CACHE_MAX_TRACK_BYTES) {
+            res.resume();
+            cleanup();
+            return;
+          }
+          const fallbackCt =
+            info.ext === 'webm'
+              ? 'audio/webm'
+              : info.ext === 'mp3'
+                ? 'audio/mpeg'
+                : info.ext === 'ogg' || info.ext === 'opus'
+                  ? 'audio/ogg'
+                  : 'audio/mp4';
+          const contentType = res.headers['content-type'] || fallbackCt;
+
+          const ws = fs.createWriteStream(tmpPath);
+          let written = 0;
+          res.on('data', (chunk: Buffer) => {
+            written += chunk.length;
+            if (written > DISK_CACHE_MAX_TRACK_BYTES) {
+              req.destroy();
+              ws.destroy();
+              cleanup();
+            }
+          });
+          res.pipe(ws);
+          ws.on('finish', () => {
+            try {
+              if (written >= 16384 && (!cl || written >= cl * 0.98)) {
+                fs.renameSync(tmpPath, audioPath);
+                fs.writeFileSync(metaPath, JSON.stringify({ contentType, size: written }), 'utf-8');
+                this.pruneDiskCacheIfNeeded();
+              } else {
+                fs.unlinkSync(tmpPath);
+              }
+            } catch {
+              // ignore
+            } finally {
+              this.inFlightDiskCaches.delete(targetUrl);
+            }
+          });
+          ws.on('error', cleanup);
+          res.on('error', cleanup);
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        cleanup();
+      });
+      req.on('error', cleanup);
+      req.end();
+    } catch {
+      cleanup();
+    }
+  }
+
+  private serveDiskCachedAudio(
+    audioPath: string,
+    contentType: string,
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): void {
+    try {
+      const stat = fs.statSync(audioPath);
+      const total = stat.size;
+      const rangeHeader = req.headers.range;
+      if (rangeHeader) {
+        const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+        if (match) {
+          const start = parseInt(match[1], 10);
+          const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+          if (start >= total || start > end) {
+            res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+            res.end();
+            return;
+          }
+          res.writeHead(206, {
+            'Access-Control-Allow-Origin': '*',
+            'Accept-Ranges': 'bytes',
+            'Content-Type': contentType,
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Content-Length': String(end - start + 1),
+          });
+          fs.createReadStream(audioPath, { start, end }).pipe(res);
+          return;
+        }
+      }
+      res.writeHead(200, {
+        'Access-Control-Allow-Origin': '*',
+        'Accept-Ranges': 'bytes',
+        'Content-Type': contentType,
+        'Content-Length': String(total),
+      });
+      fs.createReadStream(audioPath).pipe(res);
+    } catch {
+      if (!res.headersSent) res.writeHead(404);
+      res.end();
+    }
+  }
+
   async registerStream(targetUrl: string, cookiesBrowser?: string): Promise<string> {
     if (!this.port) await this.start();
 
@@ -238,6 +471,21 @@ export class LocalStreamServer {
       if (now - v.createdAt > 1000 * 60 * 60) {
         this.sessions.delete(k);
       }
+    }
+
+    // 0ms Instant Disk Cache Hit (skips yt-dlp & network completely!)
+    const diskHit = this.lookupDiskCache(targetUrl);
+    if (diskHit) {
+      const token = crypto.randomBytes(12).toString('hex');
+      this.sessions.set(token, {
+        targetUrl,
+        cookiesBrowser,
+        info: { url: '', httpHeaders: {}, protocol: 'file', ext: 'audio' },
+        diskCachePath: diskHit.audioPath,
+        diskContentType: diskHit.contentType,
+        createdAt: now,
+      });
+      return `http://127.0.0.1:${this.port}/stream?token=${token}`;
     }
 
     const info = await this.getOrExtractInfo(targetUrl, cookiesBrowser);
@@ -287,6 +535,17 @@ export class LocalStreamServer {
       return;
     }
 
+    // 0ms Instant Disk Cache serve (zero network, instant seeking!)
+    if (session.diskCachePath && fs.existsSync(session.diskCachePath)) {
+      this.serveDiskCachedAudio(
+        session.diskCachePath,
+        session.diskContentType || 'audio/webm',
+        req,
+        res
+      );
+      return;
+    }
+
     const { info } = session;
     if (forceTranscode) {
       // Bulletproof fallback: stream directly via yt-dlp -> ffmpeg MP3 (immune to 403/IP/codec issues)
@@ -303,6 +562,9 @@ export class LocalStreamServer {
       this.pipeViaFfmpeg(info, req, res);
       return;
     }
+
+    // Background disk cache warm-up so next play is 0ms instant!
+    this.cacheTrackToDisk(session.targetUrl, info);
 
     // Instant RAM head-buffer hit (<1ms startup!)
     const head = this.headBufferCache.get(session.targetUrl);
@@ -398,7 +660,7 @@ export class LocalStreamServer {
       '-',
       session.targetUrl,
     ];
-    const yt = spawn('yt-dlp', ytArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const yt = spawn(getYtDlpBinaryPath(), ytArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const ff = spawn(
       'ffmpeg',
       ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-f', 'mp3', '-ab', '192k', 'pipe:1'],

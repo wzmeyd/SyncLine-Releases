@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Disc3,
@@ -56,9 +56,15 @@ import type {
 import { formatDuration, SOURCE_META, SourceBadge } from './components/SourceBadge';
 import { AddToPlaylistButton } from './components/AddToPlaylistButton';
 import { TrackRow } from './components/TrackRow';
-import { SettingsView } from './components/SettingsView';
-import { SocialView } from './components/SocialView';
-import { LyricsOverlay } from './components/LyricsOverlay';
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const SocialView = lazy(() =>
+  import('./components/SocialView').then((m) => ({ default: m.SocialView }))
+);
+const LyricsOverlay = lazy(() =>
+  import('./components/LyricsOverlay').then((m) => ({ default: m.LyricsOverlay }))
+);
 import { OfficialSdkDock, OfficialSdkHandle } from './components/OfficialSdkDock';
 import { OnboardingGate } from './components/OnboardingGate';
 import { isAndroidCapacitor, SyncLineAudio } from './androidBridge';
@@ -205,6 +211,7 @@ export const App: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [streamPort, setStreamPort] = useState(0);
+  const [hasDirectEngine, setHasDirectEngine] = useState(true);
   const officialSdkRef = useRef<OfficialSdkHandle | null>(null);
   const officialTriedIdsRef = useRef<Set<string>>(new Set());
   const officialFallbackCacheRef = useRef<Map<string, UnifiedTrack>>(new Map());
@@ -266,6 +273,21 @@ export const App: React.FC = () => {
       .getSystemStatus()
       .then((st) => {
         if (st?.streamPort) setStreamPort(st.streamPort);
+        const ready = Boolean(st?.ytdlp && st?.streamPort);
+        setHasDirectEngine(ready);
+        // On a fresh Windows/macOS PC, yt-dlp auto-downloads in the background (~4s): re-check automatically
+        if (!ready && st?.streamPort) {
+          for (const delay of [5000, 12000, 22000]) {
+            window.setTimeout(() => {
+              window.uniwave
+                .getSystemStatus()
+                .then((st2) => {
+                  if (st2?.ytdlp && st2?.streamPort) setHasDirectEngine(true);
+                })
+                .catch(() => {});
+            }, delay);
+          }
+        }
       })
       .catch(() => {});
     window.uniwave
@@ -679,7 +701,7 @@ export const App: React.FC = () => {
   }, [friends, settings.social?.token, settings.social?.serverUrl, view.kind]);
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
-  const isOfficialMode = true;
+  const isOfficialMode = !hasDirectEngine;
 
   // Stop inactive playback engine when toggling Official SDK vs Direct mode
   useEffect(() => {
@@ -1899,11 +1921,15 @@ export const App: React.FC = () => {
     onTimeUpdate: (e: React.SyntheticEvent<HTMLAudioElement>) => {
       if (e.currentTarget !== audioRef.current) return;
       const audio = e.currentTarget;
-      setCurrentTime(audio.currentTime);
+      const t = audio.currentTime;
+      setCurrentTime((prev) => {
+        if (lyricsOpen) return Math.abs(t - prev) >= 0.2 ? t : prev;
+        return Math.floor(t) !== Math.floor(prev) || t < prev ? t : prev;
+      });
       // Listened ≥30s — positive taste signal
       if (
         currentTrack &&
-        audio.currentTime >= 30 &&
+        t >= 30 &&
         listenReportedRef.current !== currentTrack.id
       ) {
         listenReportedRef.current = currentTrack.id;
@@ -2177,7 +2203,8 @@ export const App: React.FC = () => {
             ))}
           </div>
 
-          {/* Official Legal SDK Player Slot (embedded cleanly inside sidebar — never overlaps content) */}
+          {/* Official SDK Player Slot (only mounted in fallback/Android mode — saves ~200MB RAM in Direct mode) */}
+          {isOfficialMode && (
           <OfficialSdkDock
             ref={officialSdkRef}
             enabled={isOfficialMode}
@@ -2268,6 +2295,7 @@ export const App: React.FC = () => {
               notify(msg, 'error');
             }}
           />
+          )}
 
           {/* Bottom Sidebar Profile Card */}
           <button
@@ -2313,6 +2341,7 @@ export const App: React.FC = () => {
 
         {/* Main Content */}
         <main className="main-content">
+          <Suspense fallback={null}>
           {view.kind === 'home' && (
             <>
               <div className="page-header">
@@ -3542,6 +3571,7 @@ export const App: React.FC = () => {
               onNotify={notify}
             />
           )}
+          </Suspense>
         </main>
 
         {/* Right Queue Drawer */}
@@ -3950,8 +3980,8 @@ export const App: React.FC = () => {
             <ListMusic size={19} />
           </button>
 
-          {/* Equalizer Button & Popover (shown on main bar when enabled in Settings) */}
-          {eqState.showInPlayerBar && (
+          {/* Equalizer Button & Popover (active in Direct Dual-Deck audio mode) */}
+          {!isOfficialMode && (
             <div className="device-menu-anchor">
               <button
                 type="button"
@@ -4538,6 +4568,7 @@ export const App: React.FC = () => {
       )}
 
       {lyricsOpen && currentTrack && (
+        <Suspense fallback={null}>
         <LyricsOverlay
           track={currentTrack}
           isPlaying={isPlaying}
@@ -4586,6 +4617,7 @@ export const App: React.FC = () => {
           }}
           onToggleMute={() => setMuted((m) => !m)}
         />
+        </Suspense>
       )}
 
       {toast && (
