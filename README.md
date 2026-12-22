@@ -1,55 +1,79 @@
-# UniWave — YouTube Music · Spotify · SoundCloud
+<div align="center">
+  <img src="assets/syncline-icon-512.png" alt="SyncLine" width="96" height="96" />
+  <h1>SyncLine</h1>
+  <p><strong>One free, open-source music player for YouTube Music, SoundCloud &amp; Spotify.</strong></p>
+  <p>
+    <a href="https://github.com/wzmeyd/SyncLine-Releases/releases/tag/v0.1.0"><strong>Download v0.1.0</strong></a>
+    &nbsp;•&nbsp;
+    <a href="https://t.me/SyncLine_music">Telegram Channel</a>
+    &nbsp;•&nbsp;
+    <a href="#screenshots">Screenshots</a>
+    &nbsp;•&nbsp;
+    <a href="#installation-notes">Install Notes</a>
+  </p>
+</div>
 
-Кроссплатформенный десктопный аудиоплеер (Electron + React + TypeScript), объединяющий **YouTube Music**, **Spotify** и **SoundCloud** в одном окне с общей очередью воспроизведения, единым поиском и смешанными плейлистами.
+---
 
-## Возможности
+## Download (`v0.1.0`)
 
-- **Единый поиск**: одновременный поиск треков по YouTube Music, Spotify и SoundCloud с фильтрацией по источникам и умным чередованием результатов.
-- **Гибридное воспроизведение Spotify (без обязательного Premium)**:
-  - Поиск по каталогу и синхронизация личных плейлистов / любимых треков через официальный **OAuth 2.0 PKCE** (достаточно бесплатного `Client ID`).
-  - Автоматический подбор аудиопотока из YouTube Music или SoundCloud с оценкой совпадения названия, артиста и длительности + возможность вручную сменить источник аудио в один клик.
-  - Импорт публичных плейлистов и альбомов Spotify по прямой ссылке работает даже **без API-ключей**.
-- **Кросс-сервисные плейлисты и избранное**: добавляйте треки со всех трёх платформ в один плейлист или общую очередь.
-- **Локальный аудио-прокси**: поддержка перемотки (`HTTP Range`) для прямых потоков и автоматическое HLS-транскодирование на лету через `ffmpeg`.
-- **Интеграция с Linux (MPRIS)**: управление через системные медиа-клавиши и виджет плеера GNOME / KDE.
+All installers are built transparently from this repository via GitHub Actions.
 
-## Подбор следующей музыки (как в YouTube Music)
+| Platform | Architecture | Direct Download |
+| :--- | :--- | :--- |
+| **Windows** | `x64` Installer (`.exe`) | [SyncLine-Setup-0.1.0-x64.exe](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-Setup-0.1.0-x64.exe) |
+| **macOS** | Apple Silicon M1–M4 (`.dmg`) | [SyncLine-0.1.0-mac-arm64.dmg](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-mac-arm64.dmg) |
+| **macOS** | Intel `x64` (`.dmg`) | [SyncLine-0.1.0-mac-x64.dmg](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-mac-x64.dmg) |
+| **Android** | Universal (`.apk`) | [SyncLine-0.1.0-android.apk](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-android.apk) |
+| **Linux** | `x86_64` (`.AppImage`) | [SyncLine-0.1.0-linux-x86_64.AppImage](https://github.com/wzmeyd/SyncLine-Releases/releases/download/v0.1.0/SyncLine-0.1.0-linux-x86_64.AppImage) |
 
-Движок — `electron/radio.ts`:
+---
 
-1. **Сид**: любой трек (Spotify / SoundCloud / YT Music) сопоставляется с `videoId` в YouTube Music.
-2. **Кандидаты**: радио YouTube Music Automix (`RDAMVM<videoId>`) и его чипы настроения («Популярное», «Редкие треки», «Вечеринка», «2010-е», «Электроника»…). Если включён кросс-микс, добавляются «похожие треки» SoundCloud.
-3. **Персонализация**: локальный профиль вкуса. Прослушивание дольше 30 с считается плюсом, пропуск раньше 30 с — минусом. Исполнители из «Любимых треков» поднимаются выше, а пропущенные треки больше не предлагаются.
-4. **Фильтры**: убираются дубли из истории и очереди, один исполнитель не идёт больше двух раз подряд.
-5. **Автоподбор**: когда в очереди остаётся 3 трека или меньше, она сама пополняется похожими.
-6. **Главная (5 персональных миксов)**: 5 карточек с кнопкой «Обновить», запоминанием последних 400 показанных треков и разнообразием при каждом обновлении.
-7. **Ежемесячная ностальгия («Давно не слушали»)**: примерно раз в 30 дней поднимает наверх треки, которые вы не включали 25+ дней, предлагает отдельный плейлист и подмешивает их в миксы (также доступна кнопка ручного запуска «Ностальгия»).
-8. **Соцсеть, профили и совместные комнаты**:
-   - Кастомизация профиля в стиле Discord/Instagram: загрузка аватарки и баннера (или выбор градиента), имя, смена `@username`, страна, город и био.
-   - Лента цитат (с прикреплением текущего трека), репосты треков (🔁), лайки постов и публичная коллекция лайкнутых треков в профиле.
-   - Живой статус друзей «Сейчас слушает», кнопка «Слушать тоже», скрытие активности и синхронные комнаты по коду `WAVE-XXXX` с общей очередью и чатом.
-9. **Полноэкранный синхронизированный текст песен (караоке-режим)**:
-   - Размытый фон из обложки трека, автопрокрутка и пословная подсветка активной строки (`LRCLIB` LRC), клик по любой строчке для перемотки и ручная подстройка тайминга (`±0.25s`).
+## Screenshots
 
-## Системные требования
+### Home &amp; 5 Taste-Tuned Mixes
+![SyncLine Home](docs/screenshots/home.png)
 
-- Node.js 20+
-- `yt-dlp` и `ffmpeg` в `PATH` (уже установлены в системе)
+### Unified Search (YouTube Music + SoundCloud + Spotify)
+![SyncLine Unified Search](docs/screenshots/search.png)
 
-## Запуск
+### Live Co-Listening Rooms (`SYNC-XXXX`) &amp; Friend Chat
+![SyncLine Co-Listening Rooms](docs/screenshots/rooms.png)
 
-```bash
-npm start
-```
+---
 
-Для запуска отдельного сервера соцсети и совместных комнат (порт `43850`, также запускается автоматически из приложения кнопкой в разделе «Друзья и Комнаты»):
+## Features
 
-```bash
-npm run server
-```
+- **Unified search &amp; cross-platform playlists** — mix tracks from YouTube Music, SoundCloud, and Spotify in the same queue and playlists.
+- **Instant Taste Import by link** — paste a SoundCloud profile/likes URL or a Spotify / YouTube Music playlist link to generate 5 personalized mixes right away.
+- **Synced karaoke lyrics** — fullscreen real-time synced lyrics powered by LRCLIB with click-to-seek.
+- **Live Co-Listening Rooms (`SYNC-XXXX`)** — create a room, share the code, and listen in sync with friends with a shared queue and room chat.
+- **Social profiles &amp; 1-on-1 DM chat** — see what friends are playing, send friend requests, and drop your currently playing track into chat in 1 click.
+- **Cloud-synced accounts** — likes, playlists, friends, and chats sync across Windows, macOS, Linux, and Android.
+- **3 languages &amp; auto-updates** — English, Ukrainian (`Українська`), and Russian (`Русский`), with built-in automatic updates.
 
-Для пересборки без запуска:
+---
 
-```bash
-npm run build
-```
+## Installation Notes
+
+Because SyncLine is a free solo open-source project without paid Microsoft/Apple code-signing certificates yet, your OS may show an unsigned-app warning on first launch:
+
+- **Windows (SmartScreen):** click **More info** → **Run anyway**.
+- **macOS (Gatekeeper):** drag `SyncLine.app` to `Applications`, then run once in Terminal:
+  ```bash
+  xattr -cr /Applications/SyncLine.app
+  ```
+- **Android:** allow installing unknown apps for your browser/Telegram, then install the `.apk`.
+- **Linux:**
+  ```bash
+  chmod +x SyncLine-0.1.0-linux-x86_64.AppImage && ./SyncLine-0.1.0-linux-x86_64.AppImage
+  ```
+
+---
+
+## Tech Stack
+
+- **Desktop:** Electron + React + TypeScript + Vite
+- **Android:** Capacitor 6 + native Java `ForegroundService` &amp; `MediaSessionCompat`
+- **Cloud Sync &amp; Rooms:** Node.js + WebSocket + PostgreSQL
+- **CI/CD:** GitHub Actions (native runners for Windows, macOS, Linux, and Android)
