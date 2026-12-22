@@ -459,16 +459,6 @@ async function resolveMobileTrackStream(track: UnifiedTrack): Promise<StreamReso
     return { streamUrl: cachedTrack.url, resolvedVia: 'soundcloud' };
   }
 
-  // 1. Direct SoundCloud MP3/HLS (~150ms, native HTML5 <audio> with Lock Screen support!)
-  if (track.source === 'soundcloud' && track.externalUrl) {
-    const direct = await resolveSoundCloudDirectAudio(track.externalUrl);
-    if (direct) {
-      mobileStreamCache.set(trackCacheKey, { url: direct, expiresAt: Date.now() + 1000 * 60 * 20 });
-      return { streamUrl: direct, resolvedVia: 'soundcloud' };
-    }
-  }
-
-  // 2. Match YouTube Music / Spotify / snipped SoundCloud tracks on SoundCloud for direct native MP3 playback
   const cleanTitle = track.title
     .replace(/\(.*?\)|\[.*?\]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -477,12 +467,49 @@ async function resolveMobileTrackStream(track: UnifiedTrack): Promise<StreamReso
     .split(/,|&|feat\.|ft\.| x /i)[0]
     .replace(/\s+/g, ' ')
     .trim();
-  const queries = [
-    `${cleanArtist} ${cleanTitle}`.trim(),
-    cleanTitle,
-  ].filter(Boolean);
+  const qPrimary = `${cleanArtist} ${cleanTitle}`.trim();
 
-  for (const q of queries) {
+  // 0. Primary cloud resolver on SyncLine server (100% reliable on iOS & Android, bypasses mobile SoundCloud HTML)
+  try {
+    const st = loadState();
+    const base = (st.settings.social?.serverUrl || DEFAULT_SERVER).replace(/\/+$/, '');
+    const params = new URLSearchParams();
+    if (track.source === 'soundcloud' && track.externalUrl) params.set('url', track.externalUrl);
+    if (qPrimary) params.set('q', qPrimary);
+    const raw = await nativeGetText(`${base}/api/audio/resolve?${params.toString()}`);
+    const data = JSON.parse(raw);
+    if (data?.ok && data?.streamUrl) {
+      const url = String(data.streamUrl);
+      mobileStreamCache.set(trackCacheKey, { url, expiresAt: Date.now() + 1000 * 60 * 20 });
+      return {
+        streamUrl: url,
+        resolvedVia: 'soundcloud',
+        matchedInfo: data.title
+          ? {
+              source: 'soundcloud',
+              sourceId: String(data.sourceId || ''),
+              title: String(data.title),
+              artist: String(data.artist || ''),
+              streamTargetUrl: String(data.externalUrl || ''),
+            }
+          : undefined,
+      };
+    }
+  } catch {
+    // Fall through to local device resolver
+  }
+
+  // 1. Local SoundCloud MP3/HLS fallback
+  if (track.source === 'soundcloud' && track.externalUrl) {
+    const direct = await resolveSoundCloudDirectAudio(track.externalUrl);
+    if (direct) {
+      mobileStreamCache.set(trackCacheKey, { url: direct, expiresAt: Date.now() + 1000 * 60 * 20 });
+      return { streamUrl: direct, resolvedVia: 'soundcloud' };
+    }
+  }
+
+  // 2. Local SoundCloud search fallback
+  for (const q of [qPrimary, cleanTitle].filter(Boolean)) {
     const candidates = await searchSoundCloud(q, 8);
     for (const cand of candidates) {
       if (!cand.externalUrl) continue;

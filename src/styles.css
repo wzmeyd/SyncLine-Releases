@@ -4377,12 +4377,15 @@ body,
 
   .sidebar .nav-btn {
     flex: 1;
+    height: auto !important;
+    min-height: 46px !important;
     flex-direction: column;
     justify-content: center;
     align-items: center;
     gap: 3px;
-    padding: 6px 4px;
-    font-size: 10px;
+    padding: 4px 2px !important;
+    font-size: 10px !important;
+    line-height: 1.15 !important;
     min-width: 0;
     position: relative;
   }
@@ -4437,7 +4440,8 @@ body,
   }
 
   .home-tabs,
-  .social-tabs {
+  .social-tabs,
+  .sc-friends-tabs {
     display: flex !important;
     flex-wrap: nowrap !important;
     overflow-x: auto !important;
@@ -4449,16 +4453,18 @@ body,
   }
 
   .home-tabs::-webkit-scrollbar,
-  .social-tabs::-webkit-scrollbar {
+  .social-tabs::-webkit-scrollbar,
+  .sc-friends-tabs::-webkit-scrollbar {
     display: none;
   }
 
   .home-tab-btn,
-  .social-tab-btn {
+  .social-tab-btn,
+  .sc-friends-tab {
     white-space: nowrap !important;
     flex-shrink: 0 !important;
     font-size: 13px !important;
-    padding: 8px 10px !important;
+    padding: 8px 12px !important;
   }
 
   .home-mixes-grid {
