@@ -65,6 +65,9 @@ const SocialView = lazy(() =>
 const LyricsOverlay = lazy(() =>
   import('./components/LyricsOverlay').then((m) => ({ default: m.LyricsOverlay }))
 );
+const MobileNowPlaying = lazy(() =>
+  import('./components/MobileNowPlaying').then((m) => ({ default: m.MobileNowPlaying }))
+);
 import { OfficialSdkDock, OfficialSdkHandle } from './components/OfficialSdkDock';
 import { OnboardingGate } from './components/OnboardingGate';
 import { isAndroidCapacitor, SyncLineAudio } from './androidBridge';
@@ -224,6 +227,7 @@ export const App: React.FC = () => {
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [resolvedVia, setResolvedVia] = useState<MusicSource | null>(null);
   const [activeMatchInfo, setActiveMatchInfo] = useState<UnifiedTrack['matchedStream']>();
 
@@ -1612,6 +1616,10 @@ export const App: React.FC = () => {
         : [],
     });
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    try {
+      navigator.mediaSession.setActionHandler('seekbackward', null);
+      navigator.mediaSession.setActionHandler('seekforward', null);
+    } catch {}
     navigator.mediaSession.setActionHandler('play', () => togglePlayPause());
     navigator.mediaSession.setActionHandler('pause', () => togglePlayPause());
     navigator.mediaSession.setActionHandler('previoustrack', () => handlePrev());
@@ -2248,6 +2256,8 @@ export const App: React.FC = () => {
               setIsPlaying(playing);
             }}
             onEnded={() => handleNext()}
+            onNext={() => handleNext()}
+            onPrev={() => handlePrev()}
             onError={async (msg, code) => {
               // Smart silent auto-fallback on YouTube embed-restricted tracks (101 / 150)
               if (currentTrack && (code === 150 || code === 101)) {
@@ -3737,7 +3747,22 @@ export const App: React.FC = () => {
 
       {/* Bottom Unified Player Bar (Play in Center) */}
       <footer className="player-bar">
-        <div className="player-now-playing">
+        {currentTrack && (
+          <div className="mobile-mini-progress" aria-hidden="true">
+            <div
+              className="mobile-mini-progress-fill"
+              style={{
+                width: `${Math.min(100, Math.max(0, (currentTime / (duration || currentTrack.duration || 1)) * 100))}%`,
+              }}
+            />
+          </div>
+        )}
+        <div
+          className="player-now-playing"
+          onClick={() => {
+            if (currentTrack && window.innerWidth <= 768) setNowPlayingOpen(true);
+          }}
+        >
           {currentTrack ? (
             <>
               {currentTrack.artworkUrl ? (
@@ -3746,14 +3771,22 @@ export const App: React.FC = () => {
                   alt={currentTrack.title}
                   className="player-cover"
                   style={{ cursor: 'pointer' }}
-                  title={tr('Открыть полноэкранный текст песни')}
-                  onClick={() => setLyricsOpen(true)}
+                  title={tr('Открыть полноэкранный плеер')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.innerWidth <= 768) setNowPlayingOpen(true);
+                    else setLyricsOpen(true);
+                  }}
                 />
               ) : (
                 <div
                   className="player-cover"
                   style={{ cursor: 'pointer' }}
-                  onClick={() => setLyricsOpen(true)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.innerWidth <= 768) setNowPlayingOpen(true);
+                    else setLyricsOpen(true);
+                  }}
                 >
                   <Music2 size={22} />
                 </div>
@@ -4585,6 +4618,43 @@ export const App: React.FC = () => {
             </button>
           </div>
         </div>
+      )}
+
+      {nowPlayingOpen && currentTrack && (
+        <Suspense fallback={null}>
+          <MobileNowPlaying
+            track={currentTrack}
+            isPlaying={isPlaying}
+            isLoadingStream={isLoadingStream}
+            isFavorite={favoriteIds.has(currentTrack.id)}
+            currentTime={currentTime}
+            duration={duration}
+            shuffle={shuffle}
+            repeatMode={repeatMode}
+            onClose={() => setNowPlayingOpen(false)}
+            onTogglePlay={togglePlayPause}
+            onPrev={handlePrev}
+            onNext={handleNext}
+            onSeek={(nextTime) => {
+              setCurrentTime(nextTime);
+              if (isOfficialMode) {
+                sdkClockRef.current = { time: nextTime, at: performance.now(), playing: isPlaying };
+                officialSdkRef.current?.seek(nextTime);
+              } else if (audioRef.current) {
+                audioRef.current.currentTime = nextTime;
+              }
+              broadcastPlaybackState(isPlaying, nextTime);
+            }}
+            onToggleFavorite={() => handleToggleFavorite(currentTrack)}
+            onToggleShuffle={() => setShuffle((s) => !s)}
+            onCycleRepeat={() =>
+              setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
+            }
+            onOpenLyrics={() => setLyricsOpen(true)}
+            onOpenQueue={() => setQueueOpen(true)}
+            onStartRadio={() => handleStartRadio(currentTrack)}
+          />
+        </Suspense>
       )}
 
       {lyricsOpen && currentTrack && (

@@ -23,6 +23,8 @@ interface OfficialSdkDockProps {
   onTimeUpdate: (currentTime: number, duration: number) => void;
   onPlayStateChange: (isPlaying: boolean) => void;
   onEnded: () => void;
+  onNext?: () => void;
+  onPrev?: () => void;
   onError: (msg: string, code?: number) => void;
 }
 
@@ -43,7 +45,7 @@ function extractSpotifyTrackId(track: UnifiedTrack): string | null {
 }
 
 export const OfficialSdkDock = forwardRef<OfficialSdkHandle, OfficialSdkDockProps>(
-  ({ enabled, streamPort, currentTrack, onTimeUpdate, onPlayStateChange, onEnded, onError }, ref) => {
+  ({ enabled, streamPort, currentTrack, onTimeUpdate, onPlayStateChange, onEnded, onNext, onPrev, onError }, ref) => {
     const { t } = useI18n();
     const ytFrameRef = useRef<HTMLIFrameElement | null>(null);
     const scFrameRef = useRef<HTMLIFrameElement | null>(null);
@@ -51,8 +53,8 @@ export const OfficialSdkDock = forwardRef<OfficialSdkHandle, OfficialSdkDockProp
     const [activeProvider, setActiveProvider] = useState<'ytmusic' | 'soundcloud' | 'spotify' | null>(null);
     const [spotifyEmbedId, setSpotifyEmbedId] = useState<string | null>(null);
     const [minimized, setMinimized] = useState(false);
-    const callbacksRef = useRef({ onTimeUpdate, onPlayStateChange, onEnded, onError });
-    callbacksRef.current = { onTimeUpdate, onPlayStateChange, onEnded, onError };
+    const callbacksRef = useRef({ onTimeUpdate, onPlayStateChange, onEnded, onNext, onPrev, onError });
+    callbacksRef.current = { onTimeUpdate, onPlayStateChange, onEnded, onNext, onPrev, onError };
 
     const postToYt = (payload: Record<string, unknown>) => {
       ytFrameRef.current?.contentWindow?.postMessage(payload, '*');
@@ -86,6 +88,10 @@ export const OfficialSdkDock = forwardRef<OfficialSdkHandle, OfficialSdkDockProp
           }
         } else if (d.event === 'ended') {
           callbacksRef.current.onEnded();
+        } else if (d.event === 'next') {
+          callbacksRef.current.onNext?.();
+        } else if (d.event === 'prev') {
+          callbacksRef.current.onPrev?.();
         } else if (d.event === 'error') {
           callbacksRef.current.onError(
             String(d.message || t('Ошибка официального плеера')),
@@ -115,7 +121,17 @@ export const OfficialSdkDock = forwardRef<OfficialSdkHandle, OfficialSdkDockProp
           setSpotifyEmbedId(null);
           activeProviderRef.current = 'ytmusic';
           setActiveProvider('ytmusic');
-          postToYt({ cmd: 'load', videoId, autoPlay, startSec, volume: vol, rate });
+          postToYt({
+            cmd: 'load',
+            videoId,
+            autoPlay,
+            startSec,
+            volume: vol,
+            rate,
+            title: track.title,
+            artist: track.artist,
+            artwork: track.artworkUrl || '',
+          });
         } else if (track.source === 'soundcloud') {
           postToYt({ cmd: 'pause' });
           setSpotifyEmbedId(null);
@@ -127,6 +143,9 @@ export const OfficialSdkDock = forwardRef<OfficialSdkHandle, OfficialSdkDockProp
             autoPlay,
             startSec,
             volume: vol,
+            title: track.title,
+            artist: track.artist,
+            artwork: track.artworkUrl || '',
           });
         } else if (track.source === 'spotify') {
           postToYt({ cmd: 'pause' });
